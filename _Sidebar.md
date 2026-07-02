@@ -1,0 +1,33 @@
+**[Home](Home)**
+
+**Start Here**
+- [Architecture](https://github.com/drmikecrowe/harnessed/blob/main/ARCHITECTURE.md)
+- [Contributing](https://github.com/drmikecrowe/harnessed/blob/main/CONTRIBUTING.md)
+- [Agents.md](https://github.com/drmikecrowe/harnessed/blob/main/AGENTS.md)
+- [Design rationale](harnessed-design.md)
+
+**Guides**
+- [Recipe authoring](guides/recipe-authoring.md)
+- [Service authoring](guides/service-authoring.md)
+- [Stacks](guides/stacks.md)
+- [Secrets](guides/secrets.md)
+- [Troubleshooting](guides/troubleshooting.md)
+
+**Codebase Map**
+- [Architecture](codebase/ARCHITECTURE.md)
+- [Structure](codebase/STRUCTURE.md)
+- [Conventions](codebase/CONVENTIONS.md)
+- [Integrations](codebase/INTEGRATIONS.md)
+- [Stack](codebase/STACK.md)
+- [Testing](codebase/TESTING.md)
+- [Concerns](codebase/CONCERNS.md)
+
+**Planning & Roadmap**
+- [ROADMAP](todos/ROADMAP.md)
+- todos/ (dated task write-ups, browse in-repo)
+- done/ (closed-out planning docs, browse in-repo)
+
+**Research & Prompts**
+- research/ (home-folder requirements per harness, browse in-repo)
+- prompts/ (reusable prompt templates, browse in-repo)
+- [Recipe build findings](recipe-build-findings.md)
