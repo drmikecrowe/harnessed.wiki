@@ -10,6 +10,8 @@
 - [Recipe authoring](guides/recipe-authoring.md)
 - [Service authoring](guides/service-authoring.md)
 - [Stacks](guides/stacks.md)
+- [Recipe catalog](guides/recipe-catalog.md)
+- [System prompt & rules (proposed)](guides/system-prompt.md)
 - [Secrets](guides/secrets.md)
 - [Troubleshooting](guides/troubleshooting.md)
 

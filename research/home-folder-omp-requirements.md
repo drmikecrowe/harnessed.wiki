@@ -1,12 +1,33 @@
 # Surfacing omp (`~/.omp`) project history out of an isolated container
 
-**Status:** research / decided
-**Date:** 2026-06-22
+**Status:** research — **superseded by a later, deliberate reversal; see update below**
+**Date:** 2026-06-22 (original research); reconciled 2026-07-03
 **Companion to:** [home-folder-claude-requirements.md](home-folder-claude-requirements.md)
-**Decision:** Surface per-project history by mounting the **file-based** `agent/sessions/<slug>/`
-tree (mirrors the Claude `projects/` approach). The **SQLite** stores are handled by a guarded
-teardown export filtered on `cwd` — **never bind-mount `agent.db`** (it co-locates auth
-credentials). Run the container at the host project path (path mirroring), same as Claude.
+
+> **2026-07-03 update — this doc's original recommendation was NOT what shipped, on purpose.**
+> The original decision below (export-not-mount, never touch `agent.db`) was superseded by
+> `_omp_agent_mount` in `src/harnessed/launcher.py`, which **does** rw-bind-mount the whole
+> `~/.omp/agent` directory, `agent.db` included. That code's own comment states the rationale
+> directly: *"the user runs these containers as their primary omp — the host is not a separate
+> source of truth."* Read against the governing principle established in
+> [2026-07-02-cross-harness-identity-and-rules.md](../todos/2026-07-02-cross-harness-identity-and-rules.md)
+> — containerize the *configuration*, not the *storage* — the shipped full-share is **correct**,
+> not a regression from this doc's original caution. Full host-state sharing is what guarantees
+> conversations/usage/sessions stay coherent across every omp-harness stack *and* native host omp,
+> regardless of which tool configuration launched a given session. `ROADMAP.md`'s D3 entry, which
+> flagged this mount for "re-weighing" once persistent-state recipes landed, should be closed as
+> **confirmed correct**, not reopened — the original security-isolation-first framing undervalued
+> the continuity requirement that turned out to be the actual product priority.
+>
+> The rest of this document (the original 2026-06-22 research) is preserved below for the
+> factual layout findings (slug derivation, SQLite schema, WAL hazards) — only the **decision**
+> at the top and guidance step 5 are superseded.
+
+**Original decision (2026-06-22, superseded above):** Surface per-project history by mounting the
+**file-based** `agent/sessions/<slug>/` tree (mirrors the Claude `projects/` approach). The
+**SQLite** stores are handled by a guarded teardown export filtered on `cwd` — never bind-mount
+`agent.db` (it co-locates auth credentials). Run the container at the host project path (path
+mirroring), same as Claude.
 
 ## Headline difference from Claude Code
 
@@ -100,9 +121,11 @@ line up.
    '<project>'`). Wrap so a schema mismatch logs and no-ops rather than corrupting the host DB —
    parallel to Claude's guarded `history.jsonl` merge. Ship disabled until the schema is pinned.
 
-5. **`agent.db` → do not mount; do not auto-export.** It is auth + settings + usage + (empty)
-   thread index. Leave the container with its own fresh `agent.db` (auth seeded by the profile's
-   own mechanism). Revisit only if a future omp build makes `threads` mandatory for resume.
+5. **SUPERSEDED (see 2026-07-03 update at the top).** Originally: do not mount `agent.db`; give
+   the container a fresh one. **What actually shipped:** `agent.db` is rw-bind-mounted as part of
+   the whole `~/.omp/agent` directory, deliberately, for host-state continuity. Item 4 above
+   (guarded `history.db` export) is therefore also moot for omp specifically — a full mount makes
+   an export step unnecessary, since the container and host already share the live file.
 
 6. **Data-driven mount manifest + §18 oracle test**, same as Claude: list the omp paths in config,
    and after a throwaway session assert the host now has a new

@@ -42,6 +42,16 @@ Notes:
 
 - **One harness per stack** (design §8). `claude` mounts the profile natively; `omp` consumes the
   *same* Claude-canonical profile via `claude-hooks-bridge` — no re-authoring needed for either.
+- **`session_state: volume` isolates a stack's history instead of sharing it with the host —
+  usually not what you want.** The governing design principle across harnessed is to containerize
+  the *configuration* (skills, MCP servers, rules), not the *storage*: your conversations, usage,
+  and stats should persist to the host and stay coherent regardless of which stack launched a
+  session, so switching between different tool configurations for the same project never
+  fragments your history. `session_state: host` (the default) is what delivers that. `volume`
+  does the opposite — it's a genuine, sometimes-useful escape hatch for a deliberately throwaway,
+  non-continuous stack, but it's easy to pick up by accident (e.g. copied from an example) and
+  silently split your history per-stack instead. Leave it on `host` unless you specifically want
+  isolation.
 - Only the fields you exercise are required; the assembler parses the rest forward.
 
 ## Worked example 1: `claude_time` (claude, one recipe)
