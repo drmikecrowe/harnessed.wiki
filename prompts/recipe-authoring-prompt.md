@@ -138,13 +138,30 @@ Use the `time` MCP server (exposed through the hatago hub at the harness's singl
 endpoint) to answer time questions. Call `get_current_time` with an IANA timezone...
 ```
 
-## Acceptance (how it'll be validated)
+## Acceptance — you must run this yourself, not just describe it
 
-The recipe is added to a stack and exercised with:
-`harnessed build <stack>` (assemble + supply-chain scan, fails on raw npm/npx and on an
-unpinned download) → `harnessed test <stack>` (capability report: each declared MCP
-server connects, each skill/command — including everything in `expect:` — is present).
-Author so both pass.
+Writing the recipe files is not the end of the task. `harnessed build` never requires secrets or
+credentials (it never invokes varlock even if a `.env.schema` exists — a real supply-chain scan is
+a deliberately separate, later step) — so there is no excuse to skip a real build, including in a
+sandboxed or non-interactive environment. A passing schema/lint check tells you nothing about
+whether the recipe actually works: an upstream pin can be a version that was never released, an
+asset-naming assumption can be wrong, or a package manager's global-install layout can differ from
+what you assumed — none of that is visible without a real build.
+
+Add the recipe to a stack (or use/scaffold one that references only this recipe) and run, for real:
+
+```bash
+harnessed build <stack>   # a REAL build — fetches real artifacts, runs the real Dockerfile body
+harnessed test  <stack>   # capability report: each declared MCP server connects, each
+                          # skill/command/rule — including everything in `expect:` — is present
+```
+
+**Both commands must actually succeed before you report the recipe as done.** If `build` fails —
+a 404 on a pinned download, a wrong extraction/install path, a missing system dependency — that is
+the real bug the recipe must not ship with; fix it and rebuild until it's green. Do not substitute
+"the YAML is well-formed" or "a fast lint/schema check passed" for this — those checks cannot
+detect the class of bug a live build catches, and recipes have shipped with exactly that class of
+bug before because this step was skipped.
 
 ────────────────────────────────────────
 ## THE RECIPE TO BUILD

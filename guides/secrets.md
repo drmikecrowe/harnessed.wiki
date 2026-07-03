@@ -51,10 +51,11 @@ the `op` app-auth transport.)
    run prompts the 1Password desktop app to **Authorize** your terminal for CLI access —
    approve it once and the grant persists.
 3. The resolved dotenv is captured into a **mode-0600 temp `--env-file`** under `$TMPDIR`.
-4. That `--env-file` is spread into the launched container(s) — **both pod members**,
-   the **sidecar** (`svc up`), and the **scan step**
-   (`harnessed build`) — so resolved secrets reach the container as **env only**, never a
-   profile, image layer, or repo file (T-05-05).
+4. That `--env-file` is spread into the launched container(s) — **both pod members** and the
+   **sidecar** (`svc up`) — so resolved secrets reach the container as **env only**, never a
+   profile, image layer, or repo file (T-05-05). This is launch-time only — `harnessed build`
+   never touches secrets or invokes varlock at all (see "Scanner tokens" below for the separate,
+   explicit path to a credentialed supply-chain scan).
 5. The temp file is **unlinked** after launch (T-05-06).
 
 This needs `varlock` on the host (`npm i -g varlock`); `op` (already on most 1Password hosts) is
@@ -82,19 +83,25 @@ Sidecar services (hindsight, openbrain, …) can declare their own schemas at
 `~/.config/<service>/.env.schema` — e.g. `~/.config/hindsight/.env.schema` for the hindsight
 sidecar. The schema syntax is identical; see the `.env.schema.example` header comment.
 
-## Scanner tokens
+## Scanner tokens — `harnessed build` never needs one
 
-The in-image supply-chain scan uses **snyk** when a token is available, and warn-skips otherwise
-(osv-scanner + pip-audit always run). The token reaches the scan as a build **secret**, never a
-build-arg:
+**`harnessed build` never invokes varlock and never touches secrets, full stop** — even when
+`~/.config/harnessed/.env.schema` exists and declares `SNYK_TOKEN`. This is deliberate: building a
+stack (and verifying every recipe's skills/commands/rules/MCP servers installed correctly) must
+always succeed with zero credentials, so recipe verification never depends on 1Password, a service
+account token, or anything else being available or authorized. `_build_derived_image` issues a
+plain `podman build` unconditionally.
 
-- Declare `SNYK_TOKEN` in `~/.config/harnessed/.env.schema` (e.g.
-  `SNYK_TOKEN=op(op://Private/Snyk/credential)`) and have `varlock` installed. `_build_derived_image`
-  then wraps the derived `podman build` in `varlock run … -- podman build … --secret
-  id=snyk_token,env=SNYK_TOKEN`; the scan layer reads it from `/run/secrets/snyk_token`, so it never
-  enters image history.
-- No schema entry / no varlock → a plain build with no secret, and snyk warn-skips
-  (`snyk skipped (no SNYK_TOKEN build secret)`) — correct non-interactive behavior.
+The derived image's final layer still runs the **advisory** in-image scan (snyk + osv-scanner +
+pip-audit) as part of every build — it just never gets a real `SNYK_TOKEN`, so snyk warn-skips
+(`snyk skipped (no SNYK_TOKEN build secret)`) while osv-scanner and pip-audit still run
+credential-free. That's correct, expected, non-interactive behavior, not a degraded state to fix.
+
+**A real, credentialed scan is a separate, explicit step:** `harnessed rescan` re-scans
+already-built images online. If you want `SNYK_TOKEN` available for that, resolve it yourself
+before running it — e.g. `varlock run -p ~/.config/harnessed/.env.schema -- harnessed rescan`, or
+export `SNYK_TOKEN`/`OP_SERVICE_ACCOUNT_TOKEN` in your shell first. `harnessed` does not do that
+resolution on your behalf for `rescan` any more than it does for `build`.
 
 Get a **Snyk** token at <https://app.snyk.io/account/personal-access-tokens> (Account settings →
 Personal Access Tokens → Generate).

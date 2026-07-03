@@ -335,9 +335,38 @@ Two hard rules, both enforced by the build ([design §7](../harnessed-design.md)
    `uv pip install -e .`, or `requirements.txt` → `uv pip install -r`).
 
 The derived image's final layer then runs an **advisory** in-image scan over what your recipe
-installed — snyk (token-gated by a build secret) plus credential-free osv-scanner + pip-audit. It
-reports a severity summary and writes `scan-report.json`; it does **not** fail the build. See the
+installed — snyk (token-gated) plus credential-free osv-scanner + pip-audit. It reports a severity
+summary and writes `scan-report.json`; it does **not** fail the build. See the
 [troubleshooting guide](troubleshooting.md) for reading the scan report.
+
+**`harnessed build` never needs secrets, ever — this is load-bearing, not incidental.** Even if
+`~/.config/harnessed/.env.schema` declares `SNYK_TOKEN`, the build never invokes varlock or touches
+it; snyk just warn-skips without a token while osv-scanner/pip-audit still run. A real, credentialed
+scan is a deliberately separate step (`harnessed rescan`, run explicitly, secrets resolved by you
+if you want them) — see [the secrets guide](secrets.md#scanner-tokens--harnessed-build-never-needs-one).
+Building and verifying a recipe must never require 1Password, a service-account token, or any other
+credential to be available or authorized.
+
+## Verifying a new recipe — a passing `pytest` is not enough
+
+The fast unit/assembly test suite (`uv run pytest`) checks schema validity, pin *format*, and
+assembly logic. It does **not** fetch any real artifact or build a real image — so it cannot catch
+an upstream pin that's drifted (a pinned version/tag that no longer exists), a wrong asset-naming
+assumption, or an install-path assumption that doesn't match how a package manager actually lays
+out a global install. Recipes have shipped with exactly these bugs and passed the fast suite
+cleanly; only a real `harnessed build` surfaced them.
+
+Before considering a new (or changed) recipe done:
+
+```bash
+harnessed build <stack-using-the-recipe>   # a REAL build — fetches real artifacts, runs the real Dockerfile
+harnessed test  <stack-using-the-recipe>   # capability report: every declared skill/command/rule/MCP present
+```
+
+Both must succeed. `harnessed build` never requires secrets (see above), so there's no reason to
+skip this step even in a sandboxed or non-interactive environment. If the build fails on something
+external (a 404 on a pinned download, a wrong extraction path, an unexpected package layout),
+that's the real bug to fix — not something the fast test suite would ever have told you about.
 
 ## Adding a recipe to a stack
 
