@@ -1,18 +1,29 @@
 # Task: ultra-detailed design review of the harnessed project
 
-You are running inside a `claude_review-harness` container — confirm before doing anything else:
-you should have `bd` (beads) on PATH, the `rtk` CLI, the `caveman` skill loaded, and
-`codebase-memory-mcp`'s MCP tools connected through hatago. If any of these are missing, stop and
-tell the operator — the phases below assume they're real, not optional flourishes.
+You are the review agent, running **inside** a `claude_review-harness` container. Everything below
+operates on the repository *as mounted into this container* — discover your layout with `git`, never
+assume host paths. When a precondition isn't met, your job is to **stop and tell the operator**, not
+to change how the container was launched: you didn't launch it and can't relaunch yourself. Nothing
+in this task requires knowing a host path or a `harnessed` launch flag — if you find yourself
+reaching for one, that's the signal to stop and hand it back to the operator.
 
-**Also confirm git actually works across the worktrees before Phase 1.** This repo is a
-bare-repo + linked-worktree layout: `main`'s `.git` is a pointer file into a sibling `.bare/`, and
-the 16+ branches are sibling worktree directories, not subdirs of `main`. Run `git worktree list`
-and spot-check that a couple of the listed paths exist and `git -C <that path> status` works inside
-the container. If they don't (git errors resolving its gitdir, or the sibling paths are absent),
-the container was launched with only `main` mounted — the operator must relaunch exposing the repo
-parent (from `main/`: `harnessed claude_review-harness --mount-folder ..`) so `.bare` and every
-worktree are visible at their real paths. Stop and tell them; Phase 1 is impossible otherwise.
+"Operator" throughout means the person driving this session. Checkpoint with them at each phase
+boundary rather than pushing until you run out of context.
+
+## Preconditions — verify these before Phase 1
+
+Run each check. If any fails, stop, report exactly what's missing, and wait for the operator.
+
+1. **Stack tools are live.** `bd` (beads) and `rtk` on PATH, the `caveman` skill loaded, and
+   `codebase-memory-mcp`'s tools connected through the MCP hub. The phases assume these are real, not
+   optional flourishes. If they're absent, switch to the **Fallback** section at the end.
+2. **The whole repository is reachable.** This is a bare + linked-worktree layout: the shared git
+   directory is a `.bare/` repo, and each branch is its own *sibling worktree directory*, not a
+   subdirectory of the trunk. Run `git worktree list` and `git rev-parse --git-common-dir`, then
+   spot-check that a couple of the listed worktree paths exist and `git -C <path> status` works. If
+   the sibling worktrees or the common dir aren't reachable, only part of the repo was mounted and
+   Phase 1 is impossible — stop and tell the operator the container needs the full repo tree exposed.
+   Do not try to work around a partial mount.
 
 ## How to use the stack's tools across this review
 
@@ -20,8 +31,8 @@ worktree are visible at their real paths. Stop and tell them; Phase 1 is impossi
   becomes a `bd` issue (tested? merge-ready? blockers?). Every roadmap item in Phase 3 becomes a
   `bd` issue with real dependency edges where one thing blocks another. Markdown docs at the end
   should *describe* what's in `bd`, not duplicate it as a second source of truth that can drift.
-- **`rtk` — wrap the heavy investigation commands.** Phase 1 runs `git`/`fd`/`rg` across 16+
-  worktrees; that output is exactly what `rtk` exists to compress before it reaches your context.
+- **`rtk` — wrap the heavy investigation commands.** Phase 1 runs `git`/`fd`/`rg` across every
+  worktree; that output is exactly what `rtk` exists to compress before it reaches your context.
   Use `rtk git status`, `rtk read <file>`, etc. instead of the raw commands wherever you're doing
   broad exploration rather than a targeted single check.
 - **`caveman` — use it for your own working narration during Phases 1–3, not for Phase 4's
@@ -39,29 +50,28 @@ worktree are visible at their real paths. Stop and tell them; Phase 1 is impossi
 
 The five phases together are far more than one context window holds, and Phase 5 spawns a second
 full review. Don't try to finish in one shot. All durable state lives in `bd` (issues) and `bd
-remember` (notes), both host-persisted outside your context — so you can stop between phases and a
-fresh session resumes from `bd ready`. Checkpoint with the operator at each phase boundary rather
-than pushing until you run out of room. Each phase has a concrete done-condition below; treat it as
-the gate before moving on.
+remember` (notes), which **persist outside your context across sessions** — so you can stop between
+phases and a fresh session resumes from `bd ready`. Checkpoint with the operator at each phase
+boundary rather than pushing until you run out of room. Each phase has a concrete done-condition
+below; treat it as the gate before moving on.
 
-## Starting context you need
+## Orientation — discover, don't assume
 
-- `main` is the trunk. Run `git worktree list` — don't trust any branch list from outside this
-  session, it will be stale by the time you read it. Some branches may exist only on the remote;
-  `git fetch` first if the inventory looks short against `git branch -a`.
-- `docs/` is a **separate git repository** per worktree (a live clone of the GitHub wiki, not a
-  submodule) — `git status` in the main repo won't show docs changes; check `git -C docs status`
-  separately. It carries real, recent work: an updated `ROADMAP.md`, guides, research docs, and
-  design specs. Read what's there before assuming anything is missing or stale. **It is also where
-  your Phase 2 and Phase 3 outputs land** (codebase map, updated `ROADMAP.md`) — those are commits
-  to the *wiki* repo, separate from the main repo, and pushing them is the operator's call, not
-  yours. Leave them staged/described, don't push.
-- `web/` (in `main`) is a real Astro site — a harness-comparison marketing page. This is the "user
-  website" Phase 4 feeds into — don't invent a separate doc site.
+- Trunk is `main`. Enumerate branches with `git worktree list` — don't trust any branch list written
+  outside this session, it will be stale by the time you read it. Some branches may exist only on the
+  remote; `git fetch` first and compare against `git branch -a` if the inventory looks short.
+- `docs/` is a **separate git repository** (a live clone of the GitHub wiki, not a submodule) —
+  `git status` in the main repo won't show docs changes; check `git -C docs status` separately. It
+  carries real, recent work: an updated `ROADMAP.md`, guides, research docs, and design specs. Read
+  what's there before assuming anything is missing or stale. **It is also where your Phase 2 and
+  Phase 3 outputs land** (codebase map, updated `ROADMAP.md`) — those are commits to the *wiki* repo,
+  separate from the main repo. Leave them staged/described; don't push (that's the operator's call).
+- `web/` is a real Astro site — a harness-comparison marketing page. This is the "user website"
+  Phase 4 feeds into — don't invent a separate doc site.
 - Several recipes exist only as unmerged `feat/recipe-*` branches and have never been
   build/test-verified end-to-end. "Exists in a branch" does not mean "works" — Phase 1 checks this
   explicitly. The recipes this stack itself runs on (`beads`, `caveman`, `rtk`,
-  `codebase-memory-mcp`) are now **merged to main** — verify them as shipped, not as branches — but
+  `codebase-memory-mcp`) are merged to `main` — verify them as shipped, not as branches — but
   "it worked for me just now" is still not the build + capability-test verification Phase 1 demands;
   verify them the same as any other.
 
@@ -142,12 +152,12 @@ Phase 1 (tested) or Phase 3 (implemented, not just spec'd) finding.
 ## Phase 5 — Independent deep review
 
 Only after Phases 1–4 are complete. This must be a genuinely independent session, not a subagent
-that inherits your context: have the **operator open a fresh `claude_review-harness` session on the
-Opus model** (same stack, same `--mount-folder` launch) with **no memory of how this review was
-conducted**. Because `bd` and `codebase-memory-mcp` state is host-persisted, that fresh session
-sees the same issue graph and code index you built — it queries them directly rather than trusting
-your prose. (If you must run it in-session via a subagent instead, force the Opus model and hand it
-only the artifacts to read/query — never your running summary.)
+that inherits your context. **Ask the operator to start a fresh review session on this same stack,
+on the Opus model, with no memory of how this review was conducted** — you can't spawn it yourself.
+Because `bd` and `codebase-memory-mcp` state persists across sessions, that fresh session sees the
+same issue graph and code index you built — it queries them directly rather than trusting your
+prose. (If it must instead run in-session as a subagent, force the Opus model and hand it only the
+artifacts to read/query — never your running summary.)
 
 Hand it the final state (updated `ROADMAP.md`, codebase map, `bd` issue graph, the new user docs)
 as things to read/query itself — not a summary you write for it. It may read your `bd remember`
@@ -169,10 +179,12 @@ Ask it to independently assess:
 This agent should be adversarial, not confirmatory. Report its findings verbatim, not summarized
 into agreement.
 
-## Fallback (no stack, plain host session)
+## Fallback — stack tools unavailable
 
-Same five phases; replace `bd` issues (and `bd remember` notes) with a plain `TaskCreate`/
-`TaskUpdate` list and markdown scratch notes, skip the `rtk`/caveman guidance entirely, and use
-whatever code-search tools are actually available for Phase 2's cross-check instead of
-`codebase-memory-mcp`. Run it from the repo parent (so all worktrees are reachable), not from
-inside a single worktree.
+If the Preconditions check finds the stack tools missing (no `bd`/`rtk`/`caveman`/`codebase-memory-mcp`),
+run the same five phases but: replace `bd` issues (and `bd remember` notes) with a plain
+`TaskCreate`/`TaskUpdate` list and markdown scratch notes, skip the `rtk`/caveman guidance entirely,
+and use whatever code-search tools are available for Phase 2's cross-check instead of
+`codebase-memory-mcp`. The repository-visibility precondition still holds: every worktree and the
+common dir must be reachable from wherever you're running — if that isn't the case, it's still a
+stop-and-tell-the-operator condition, not something to work around.
