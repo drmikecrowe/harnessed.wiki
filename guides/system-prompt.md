@@ -1,7 +1,7 @@
 # Configuring an agent's identity and rules across harnesses
 
 > **Status: proposed, not yet implemented.** This guide documents the target design from
-> [`docs/todos/2026-07-02-cross-harness-identity-and-rules.md`](../todos/2026-07-02-cross-harness-identity-and-rules.md)
+> [`docs/research/cross-harness-identity-and-rules.md`](../research/cross-harness-identity-and-rules.md)
 > — written before the code, as a way to sanity-check the design by describing it the way a user
 > would experience it. Nothing below works today. See that spec for the research this is based on,
 > and [`docs/research/harness-rules-directory-support.md`](../research/harness-rules-directory-support.md)
@@ -254,7 +254,7 @@ shared with every other omp stack you run — that's the tradeoff called out abo
 
 ## See also
 
-- [`docs/todos/2026-07-02-cross-harness-identity-and-rules.md`](../todos/2026-07-02-cross-harness-identity-and-rules.md) — the full design spec, including the research this guide simplifies for a user-facing audience.
+- [`docs/research/cross-harness-identity-and-rules.md`](../research/cross-harness-identity-and-rules.md) — the full design spec, including the research this guide simplifies for a user-facing audience.
 - [`docs/research/harness-rules-directory-support.md`](../research/harness-rules-directory-support.md) — per-harness native rules-directory research.
 - [Recipe-authoring guide](recipe-authoring.md) — the `rules:` field, recipe-side.
 - [Stacks guide](stacks.md) — the `stack.yaml` schema this adds `instructions:` to.

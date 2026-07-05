@@ -121,4 +121,4 @@ recipes: [context-mode, codebase-memory-mcp, serena, caveman, rtk, headroom]
 
 - [Stacks guide](stacks.md) — the `stack.yaml` schema and build/run lifecycle.
 - [Recipe-authoring guide](recipe-authoring.md) — author a new recipe.
-- `docs/todos/ROADMAP.md` — current build status of individual recipes/branches.
+- [`docs/ROADMAP.md`](../ROADMAP.md) — current build status of individual recipes/branches.

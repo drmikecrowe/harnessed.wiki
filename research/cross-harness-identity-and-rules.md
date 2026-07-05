@@ -1,6 +1,10 @@
 # Cross-harness identity (system prompt) and rules concatenation
 
-**Status:** design spec — not yet implemented
+**Status:** design spec — not yet implemented. The 6 phases below are tracked as bd issues
+(`main-3va` flat-file rules fix, `main-ylz` stack-level `instructions:`, `main-72j` antigravity,
+`main-7rh` codex, `main-rlw` opencode, `main-w8k` omp) — this doc lives in `docs/research/` as the
+implementation reference until the last phase ships, then the governing-principle section and
+harness-comparison table below should move to `docs/harnessed-design.md`.
 **Date:** 2026-07-02 (governing principle + omp correction added 2026-07-03)
 **Companions:** [harness-rules-directory-support.md](../research/harness-rules-directory-support.md)
 (per-harness native `.agents/rules/`-equivalent research), `docs/guides/recipe-authoring.md` (the

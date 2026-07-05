@@ -493,7 +493,21 @@ Then `claude-openbrain-headroom-caveman [path]` from any directory starts that i
 `harnessed uninstall <stack>` removes the shim.
 
 ## 14. Open / to verify during execution
+Startup gaps (all uninitialized)
 
+┌───────────────────────┬──────────────────────────────┬───────────────────────────────┐
+│       Substrate       │            Status            │           To enable           │
+├───────────────────────┼──────────────────────────────┼───────────────────────────────┤
+│ beads DB              │ ✗ no .beads, BEADS_DIR unset │ bd init                       │
+├───────────────────────┼──────────────────────────────┼───────────────────────────────┤
+│ agent-carnet          │ ✗ no .carnet/ anywhere       │ created on first note write   │
+├───────────────────────┼──────────────────────────────┼───────────────────────────────┤
+│ caveman               │ ✗ not set up                 │ —                             │
+├───────────────────────┼──────────────────────────────┼───────────────────────────────┤
+│ rtk                   │ ✗ not set up                 │ —                             │
+├───────────────────────┼──────────────────────────────┼───────────────────────────────┤
+│ codebase memory (cbm) │ ✗ list_projects → []         │ index_repository(repo_path=…) │
+└───────────────────────┴──────────────────────────────┴───────────────────────────────┘
 - **Minimal `.claude.json` stub fields.** Boot an instance and confirm no re-login/onboarding prompt.
   Candidate set: `oauthAccount`, `userID`, `hasCompletedOnboarding` (+ possibly `firstStartTime`,
   `numStartups`). [INFERENCE — verify empirically.]

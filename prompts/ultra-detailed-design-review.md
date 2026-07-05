@@ -1,47 +1,18 @@
-# Ultra-detailed design review prompt
-
-A full-project design review, reconciliation, and independent audit — meant to run **inside a
-harnessed-built dogfood stack**, not a plain host session. The stack gives the reviewing agent
-persistent task tracking (`beads`), a durable notebook (`agent-carnet`), compressed tool output
-(`rtk`), terse working-mode output (`caveman`), and a structural code graph
-(`codebase-memory-mcp`) — all genuinely useful for a task this size: 16+ branches, a separate
-`docs/` wiki repo, and several spec docs that may already be stale by the time this runs.
-
-- **Operator (you):** build and launch the stack below, then hand the agent inside it the prompt
-  block further down.
-- **A plain host session, no stack:** skip to the "Fallback" note at the end — the phases still
-  work, just without the tool-assisted parts; strike those instructions as you go.
-
-## Stack setup (operator)
-
-```yaml
-# catalog/stacks/claude_review-harness/stack.yaml
-name: claude_review-harness
-harness: claude
-recipes: [beads, agent-carnet, caveman, rtk, codebase-memory-mcp]
-```
-
-`beads`, `agent-carnet`, `caveman`, `codebase-memory-mcp` are on `main` as of this writing. `rtk`
-is pending merge (PR #15) — if it hasn't landed yet, add it from the `recipe-rtk` worktree (copy
-`catalog/recipes/rtk/` into your working tree, or wait for the merge) before building.
-
-```bash
-harnessed build claude_review-harness
-harnessed claude_review-harness    # launch + attach, with THIS repo as the mounted project
-```
-
-Once attached, hand the agent the prompt below.
-
----
-
-````markdown
 # Task: ultra-detailed design review of the harnessed project
 
 You are running inside a `claude_review-harness` container — confirm before doing anything else:
-you should have `bd` (beads) on PATH, a `.carnet/` notebook available, the `rtk` CLI, the
-`caveman` skill loaded, and `codebase-memory-mcp`'s MCP tools connected through hatago. If any of
-these are missing, stop and tell the operator — the phases below assume they're real, not
-optional flourishes.
+you should have `bd` (beads) on PATH, the `rtk` CLI, the `caveman` skill loaded, and
+`codebase-memory-mcp`'s MCP tools connected through hatago. If any of these are missing, stop and
+tell the operator — the phases below assume they're real, not optional flourishes.
+
+**Also confirm git actually works across the worktrees before Phase 1.** This repo is a
+bare-repo + linked-worktree layout: `main`'s `.git` is a pointer file into a sibling `.bare/`, and
+the 16+ branches are sibling worktree directories, not subdirs of `main`. Run `git worktree list`
+and spot-check that a couple of the listed paths exist and `git -C <that path> status` works inside
+the container. If they don't (git errors resolving its gitdir, or the sibling paths are absent),
+the container was launched with only `main` mounted — the operator must relaunch exposing the repo
+parent (from `main/`: `harnessed claude_review-harness --mount-folder ..`) so `.bare` and every
+worktree are visible at their real paths. Stop and tell them; Phase 1 is impossible otherwise.
 
 ## How to use the stack's tools across this review
 
@@ -49,11 +20,6 @@ optional flourishes.
   becomes a `bd` issue (tested? merge-ready? blockers?). Every roadmap item in Phase 3 becomes a
   `bd` issue with real dependency edges where one thing blocks another. Markdown docs at the end
   should *describe* what's in `bd`, not duplicate it as a second source of truth that can drift.
-- **`.carnet/` — durable notes that survive compaction**, not a chat scratchpad. Write one note
-  per phase as you complete it (`.carnet/review/phase1-branch-inventory.md`,
-  `.carnet/review/phase3-roadmap-decisions.md`, etc.) so a context compaction or session restart
-  doesn't lose findings you've already made. Re-read your own notes before assuming you need to
-  re-derive something.
 - **`rtk` — wrap the heavy investigation commands.** Phase 1 runs `git`/`fd`/`rg` across 16+
   worktrees; that output is exactly what `rtk` exists to compress before it reaches your context.
   Use `rtk git status`, `rtk read <file>`, etc. instead of the raw commands wherever you're doing
@@ -69,24 +35,42 @@ optional flourishes.
   `detect_changes` is specifically suited to Phase 1's "what did this branch actually touch"
   question — prefer it over a manual `git diff` read where it applies.
 
+## This review is resumable — use that
+
+The five phases together are far more than one context window holds, and Phase 5 spawns a second
+full review. Don't try to finish in one shot. All durable state lives in `bd` (issues) and `bd
+remember` (notes), both host-persisted outside your context — so you can stop between phases and a
+fresh session resumes from `bd ready`. Checkpoint with the operator at each phase boundary rather
+than pushing until you run out of room. Each phase has a concrete done-condition below; treat it as
+the gate before moving on.
+
 ## Starting context you need
 
 - `main` is the trunk. Run `git worktree list` — don't trust any branch list from outside this
-  session, it will be stale by the time you read it.
+  session, it will be stale by the time you read it. Some branches may exist only on the remote;
+  `git fetch` first if the inventory looks short against `git branch -a`.
 - `docs/` is a **separate git repository** per worktree (a live clone of the GitHub wiki, not a
   submodule) — `git status` in the main repo won't show docs changes; check `git -C docs status`
   separately. It carries real, recent work: an updated `ROADMAP.md`, guides, research docs, and
-  design specs. Read what's there before assuming anything is missing or stale.
+  design specs. Read what's there before assuming anything is missing or stale. **It is also where
+  your Phase 2 and Phase 3 outputs land** (codebase map, updated `ROADMAP.md`) — those are commits
+  to the *wiki* repo, separate from the main repo, and pushing them is the operator's call, not
+  yours. Leave them staged/described, don't push.
 - `web/` (in `main`) is a real Astro site — a harness-comparison marketing page. This is the "user
   website" Phase 4 feeds into — don't invent a separate doc site.
 - Several recipes exist only as unmerged branches and have never been build/test-verified
-  end-to-end. "Exists in a branch" does not mean "works" — Phase 1 checks this explicitly.
+  end-to-end. "Exists in a branch" does not mean "works" — Phase 1 checks this explicitly. Note
+  that some of the very tools you're using this session (`rtk`, `caveman`, `codebase-memory-mcp`,
+  `beads`) are themselves recipes under review — "it worked for me just now" is not the build +
+  capability-test verification Phase 1 demands; verify them the same as any other.
 
 ## Phase 1 — Inventory every branch before touching anything
 
 For each worktree/branch: what it adds, whether it's been tested (build + capability test, not
 just `pytest`), and whether it conflicts with or duplicates another branch. Recipes sharing
-`catalog/base/Dockerfile.harnessed-base` or touching `schema.py` are the likely collision points.
+`catalog/base/Dockerfile.harnessed-base` or touching `schema.py` are the likely collision points;
+so are two recipes that declare each other in `conflicts:` (the recipe schema now enforces
+mutual-exclusion — flag any stack that trips it).
 
 **File one `bd` issue per branch**, fields: adds-what, tested-how, merge-ready (y/n), blockers
 (as dependency edges to other issues where one branch blocks another). Use `codebase-memory-mcp`'s
@@ -94,6 +78,9 @@ just `pytest`), and whether it conflicts with or duplicates another branch. Reci
 by hand. Use `rtk` for the `git`/`fd`/`rg` legwork.
 
 **Do not merge anything yet.** This phase is inventory only.
+
+**Done when:** every branch from `git worktree list` (and any remote-only branch from `git branch
+-a`) has exactly one `bd` issue, with no branch left uncharacterized.
 
 ## Phase 2 — Re-map the codebase
 
@@ -103,28 +90,37 @@ Run the `/map-codebase` skill against `main`. This regenerates
 Cross-check its output against `codebase-memory-mcp`'s own graph (`get_architecture`,
 `search_graph`) where the two might disagree — `/map-codebase`'s subagents read files fresh each
 time; cbm has a persisted index that can catch something a one-pass read misses, and vice versa.
-Note any discrepancy in `.carnet/review/phase2-map-discrepancies.md` rather than silently picking
-one source.
+Note any discrepancy using `bd remember` rather than silently picking one source.
 
 Map `main` only — annotate afterward with "also exists on branch X, unmerged" from Phase 1's `bd`
 issues, rather than trying to map a hypothetical merged-everything state that doesn't exist.
 
+**Done when:** the seven `docs/codebase/*.md` files are regenerated and every point where cbm's
+graph and the fresh map disagree is captured as a `bd remember` note.
+
 ## Phase 3 — Reconcile the roadmap
 
-`docs/todos/ROADMAP.md` has been substantially rewritten more than once this project's history
-after being found stale (describing as "planned" work that had already shipped). Don't assume
-it's still accurate now either. Cross-reference it against:
+`docs/ROADMAP.md` has been substantially rewritten more than once this project's history after
+being found stale (describing as "planned" work that had already shipped). Don't assume it's still
+accurate now either. Cross-reference it against:
 
 - Phase 1's `bd` issues (branch inventory)
 - Phase 2's codebase map (what's actually implemented, not just documented)
-- Every doc under `docs/todos/*.md` — each dated spec/planning doc needs a disposition: done / in
-  progress / still accurate / superseded and should move to `done/`. **File each disposition as a
-  `bd` issue**, don't just narrate it.
+- The full open `bd` issue graph (`bd list --status=open`) — `docs/todos/` (the old dated
+  spec/planning-doc dumping ground) was retired 2026-07-05: every doc there got a disposition (done
+  / superseded / still-open) filed as a `bd` issue, fully-resolved docs moved to `done/`, and
+  reference-only docs moved to `research/`. A future run of this phase should NOT recreate
+  `docs/todos/` — any new open item goes straight to `bd`, never a new dated markdown file.
 - `docs/research/*.md` — first-hand technical research (home-folder layouts per harness,
-  rules-directory support) that the roadmap's technical claims need to stay consistent with.
+  rules-directory support, plus `recipe-stress-test.md` and `cross-harness-identity-and-rules.md`
+  since the 2026-07-05 migration) that the roadmap's technical claims need to stay consistent with.
 
-Output: an updated `ROADMAP.md` whose "next actions" section is a human-readable rendering of the
-`bd` issue graph, not a parallel, driftable list.
+Output: an updated `ROADMAP.md` whose content is a human-readable rendering of the `bd` issue
+graph plus decision history, not a parallel, driftable task list.
+
+**Done when:** `ROADMAP.md` contains no open action items that aren't also filed as `bd` issues, and
+every `bd` issue this phase's cross-referencing surfaced as stale/superseded has been closed or
+updated.
 
 ## Phase 4 — User-facing capability documentation
 
@@ -133,21 +129,29 @@ Output: an updated `ROADMAP.md` whose "next actions" section is a human-readable
 harness support) as source material, write user-facing content for the `web/` Astro site: what
 harnessed does, which harnesses it supports, which tools/recipes are available, and the
 team-deployable-configuration story (see the "governing principle" section in
-`docs/todos/2026-07-02-cross-harness-identity-and-rules.md` — containerize configuration, not
+`docs/research/cross-harness-identity-and-rules.md` — containerize configuration, not
 storage).
 
 Stay factually accurate against Phase 1 and Phase 3's findings: don't claim a recipe works if
 Phase 1 found it untested; don't claim a feature exists if Phase 3 found it's still a spec.
 
+**Done when:** the `web/` content is written and every capability claim in it traces to a specific
+Phase 1 (tested) or Phase 3 (implemented, not just spec'd) finding.
+
 ## Phase 5 — Independent deep review
 
-Only after Phases 1–4 are complete: spawn a **fresh agent on the Opus model**, with **no memory of
-how this review was conducted**, running against the **same `claude_review-harness` stack** so it
-can independently query `bd` and `codebase-memory-mcp` rather than trust your prose about them.
+Only after Phases 1–4 are complete. This must be a genuinely independent session, not a subagent
+that inherits your context: have the **operator open a fresh `claude_review-harness` session on the
+Opus model** (same stack, same `--mount-folder` launch) with **no memory of how this review was
+conducted**. Because `bd` and `codebase-memory-mcp` state is host-persisted, that fresh session
+sees the same issue graph and code index you built — it queries them directly rather than trusting
+your prose. (If you must run it in-session via a subagent instead, force the Opus model and hand it
+only the artifacts to read/query — never your running summary.)
+
 Hand it the final state (updated `ROADMAP.md`, codebase map, `bd` issue graph, the new user docs)
-as things to read/query itself — not a summary you write for it. It may read your `.carnet/` notes
-for context, but its own verification must come from directly querying `bd`/cbm/the codebase, not
-from trusting what the notes claim.
+as things to read/query itself — not a summary you write for it. It may read your `bd remember`
+notes for context, but its own verification must come from directly querying `bd`/cbm/the
+codebase, not from trusting what the notes claim.
 
 Ask it to independently assess:
 
@@ -166,8 +170,8 @@ into agreement.
 
 ## Fallback (no stack, plain host session)
 
-Same five phases; replace `bd` issues with a plain `TaskCreate`/`TaskUpdate` list, replace
-`.carnet/` notes with markdown files in a scratch directory, skip the `rtk`/caveman guidance
-entirely, and use whatever code-search tools are actually available for Phase 2's cross-check
-instead of `codebase-memory-mcp`.
-````
+Same five phases; replace `bd` issues (and `bd remember` notes) with a plain `TaskCreate`/
+`TaskUpdate` list and markdown scratch notes, skip the `rtk`/caveman guidance entirely, and use
+whatever code-search tools are actually available for Phase 2's cross-check instead of
+`codebase-memory-mcp`. Run it from the repo parent (so all worktrees are reachable), not from
+inside a single worktree.

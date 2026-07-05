@@ -7,7 +7,7 @@
 **Governing principle:** containerize the *configuration*, not the *storage* — conversations,
 usage, and resume state must persist to the host and stay coherent regardless of which harnessed
 stack (tool configuration) launched the session. See
-[2026-07-02-cross-harness-identity-and-rules.md](../todos/2026-07-02-cross-harness-identity-and-rules.md).
+[cross-harness-identity-and-rules.md](cross-harness-identity-and-rules.md).
 **Decision:** Surface the date-keyed `sessions/YYYY/MM/DD/rollout-*.jsonl` tree whole (collision-free,
 like Claude's UUID-keyed dirs). The `threads` table in `state_5.sqlite` is **load-bearing** (non-empty,
 used for resume/listing) — unlike omp's empty `threads` table, this needs a guarded, `cwd`-filtered

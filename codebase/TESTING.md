@@ -1,219 +1,305 @@
-# Testing Patterns
+# Testing
 
-**Analysis Date:** 2026-06-27
+Test framework, structure, and patterns for `tests/`. Follow these exactly when writing new tests.
 
-## Test Framework
+---
 
-**Runner:**
-- pytest 8.x
-- Config: `pyproject.toml` (`[tool.pytest.ini_options]` → `testpaths = ["tests"]`)
+## Toolchain
 
-**Assertion Library:**
-- pytest built-in assertions (no `unittest.TestCase`, no third-party assertion libraries)
+- **Framework:** pytest (`>=8`) via `pyproject.toml` `[project.optional-dependencies] dev`
+- **Run command:** `mise exec -- uv run pytest` (never bare `pytest` — `uv` is not on PATH directly)
+- **Coverage:** `pytest-cov` is installed; run with `mise exec -- uv run pytest --cov=harnessed`
+- **Test root:** `testpaths = ["tests"]` in `pyproject.toml`
+- **No `conftest.py`** — all fixtures and helpers are defined per-file
 
-**Coverage:**
-- `pytest-cov` installed (dev dependency)
+---
 
-**Run Commands:**
-```bash
-mise exec -- uv run pytest                    # Run all tests
-mise exec -- uv run pytest tests/test_scan.py # Run single file
-mise exec -- uv run pytest --cov              # Coverage (pytest-cov)
-HARNESSED_PODMAN=1 mise exec -- uv run pytest # Include live podman tests
-```
+## File layout
 
-## Test File Organization
-
-**Location:**
-- Separate `tests/` directory at repo root (NOT co-located with source)
-- `tests/__init__.py` present (makes it a package)
-
-**Naming:**
-- `test_<module_name>.py` maps to `src/harnessed/<module_name>.py`
-- e.g., `tests/test_emit.py` tests `src/harnessed/emit.py`
-
-**Directory structure:**
 ```
 tests/
-├── __init__.py
-├── test_claude_config_seed.py    # launcher auth seeding (claude)
-├── test_emit.py                  # profile artifact emission
-├── test_launcher_install.py      # shim install + image staleness
-├── test_omp_auth_seed.py         # launcher auth seeding (omp)
-├── test_paths.py                 # path resolver
-├── test_recipes_integration.py   # assembly oracle + live podman tests
-├── test_scan.py                  # CVSS scoring + scan gate
-└── test_schema.py                # schema validators
+  test_emit.py              # emit.py artifact writers
+  test_schema.py            # schema validators and loaders
+  test_paths.py             # paths.py resolver
+  test_persist_mounts.py    # persist mount emission (fast) + podman-gated round-trips
+  test_persist_allowlist.py # global allowlist + ownership guard
+  test_persist_gc.py        # persist GC lifecycle
+  test_launcher_install.py  # install shim generation
+  test_launcher_init.py     # init: marker check and one-shot exec
+  test_recipes_integration.py  # assembly oracle + live container checks
+  test_catalog_json_schemas.py # JSON Schema validation of catalog manifests
+  ...
 ```
 
-## Test Structure
-
-**Suite organization:** Class-based grouping by feature/function under test.
+Each file opens with a module docstring naming what it covers and which test layer it operates in:
 
 ```python
+# tests/test_persist_mounts.py:1-9
+"""T6 — persist mount emission (fast) + round-trip / isolation (podman-gated).
+
+Two layers:
+
+1. FAST (no podman): ...
+2. PODMAN-gated (HARNESSED_PODMAN=1): ...
+"""
+```
+
+---
+
+## Test class and method naming
+
+Tests are grouped by the function or behaviour under test using classes. The class name is `Test<Subject>` and each method name is `test_<scenario>`:
+
+```python
+# tests/test_emit.py:44-67
 class TestWriteMcpJson:
-    def test_creates_mcp_json_at_profile_root(self, tmp_path):
-        out = write_mcp_json(tmp_path)
-        assert out == tmp_path / ".mcp.json"
-        assert out.is_file()
-
-    def test_content_has_single_hatago_entry(self, tmp_path):
-        write_mcp_json(tmp_path)
-        data = json.loads((tmp_path / ".mcp.json").read_text())
-        assert HATAGO_MCP_KEY in data["mcpServers"]
-        assert len(data["mcpServers"]) == 1
+    def test_creates_mcp_json_at_profile_root(self, tmp_path): ...
+    def test_content_has_single_hatago_entry(self, tmp_path): ...
+    def test_entry_has_http_type(self, tmp_path): ...
+    def test_output_is_at_root_not_claude_subdir(self, tmp_path): ...
 ```
 
-**Test method naming:** `test_<scenario_description>` — describes WHAT should happen, not HOW.
-- `test_npm_command_raises` (not `test_validate_no_raw_npm_1`)
-- `test_profile_with_mcp_json_is_built` (not `test_is_built_true`)
-- `test_floating_pin_is_rejected`
+Method names are full sentences that describe the expected outcome: `test_no_servers_writes_empty_settings`, `test_baked_none_returns_required_floor`, `test_different_projects_different_names`. Avoid generic names like `test_1` or `test_basic`.
 
-**Class naming:** `Test<Feature>` — maps to the thing being tested, not the test file.
-- `TestWriteMcpJson`, `TestValidateNoRawNpm`, `TestCvss3Base`, `TestGate`, `TestProfileDir`
+---
 
-**Patterns:**
-- Setup: private helper methods on the class (e.g., `def _stack(self)`, `def _make_recipe(...)`)
-- No `setUp`/`tearDown` — use `tmp_path` and `monkeypatch` fixtures instead
-- One assertion cluster per test (each test covers one logical behavior, may have multiple asserts)
-- Comment the "why" in complex assertions: `# Must be profile_dir/.mcp.json, NOT profile_dir/.claude/.mcp.json`
+## Built-in fixtures
 
-## Fixtures
+Use `tmp_path` (isolated `Path` per test) and `monkeypatch` (reversible patching) from pytest. Both are passed as parameters:
 
-**Built-in pytest fixtures used:**
-- `tmp_path` — isolated temporary directory per test; used for all file I/O tests
-- `monkeypatch` — patch env vars, module attributes, `Path.home()`
-
-**`monkeypatch` patterns:**
 ```python
-# Env var manipulation
-monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-monkeypatch.delenv("XDG_DATA_HOME", raising=False)
-
-# Patching Path.home() for hermetic filesystem tests
-monkeypatch.setattr(Path, "home", lambda: tmp_path)
+def test_uses_xdg_data_home(self, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert paths.profile_dir("my-stack") == tmp_path / "harnessed" / "profiles" / "my-stack"
 ```
 
-**No conftest.py** — all fixtures are inline or built-in. No shared fixture file exists.
+**Always** redirect `XDG_DATA_HOME` and `XDG_CONFIG_HOME` via `monkeypatch.setenv` in tests that touch the filesystem. Never write to the real home or XDG dirs:
 
-**No custom fixtures** — test classes use private helper methods instead:
 ```python
-def _host(monkeypatch, tmp_path, claude_json: dict | None):
+# tests/test_persist_allowlist.py:22-27
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    h = tmp_path / "home"
+    h.mkdir()
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(h / ".config"))
+    return h
+```
+
+---
+
+## Module-level helpers (not pytest fixtures)
+
+Private helper functions (prefixed with `_`) build test objects inline. They are free functions, not fixtures, because they take arguments:
+
+```python
+# tests/test_schema.py:26-31
+def _make_recipe(name: str = "test", servers: list | None = None) -> Recipe:
+    return Recipe(
+        name=name,
+        servers=servers or [],
+        root=Path("/tmp/fake-recipe"),
+    )
+```
+
+```python
+# tests/test_emit.py:23-24
+def _hook_recipe(name: str, hooks: dict) -> Recipe:
+    return Recipe(name=name, hooks=hooks)
+```
+
+```python
+# tests/test_persist_mounts.py:27-33
+def _entry(**kw) -> PersistEntry:
+    return PersistEntry(
+        scope=kw.get("scope", "workspace"),
+        location=kw.get("location", "host"),
+        name=kw.get("name", None),
+        path=kw.get("path", None),
+        vcs=kw.get("vcs", None),
+    )
+```
+
+Use these helpers to keep test bodies short and focused on the assertion, not on object construction.
+
+---
+
+## Monkeypatching functions and attributes
+
+Use `monkeypatch.setattr` to stub out functions without `unittest.mock.patch`. The target is always the object as imported into the module under test:
+
+```python
+# tests/test_launcher_install.py:24-25
+monkeypatch.setattr(paths, "find_in_catalog", lambda kind, name: stack_dir)
+monkeypatch.setattr(launcher.shutil, "which", lambda _: "/opt/bin/harnessed")
+```
+
+```python
+# tests/test_launcher_init.py:35-43
+monkeypatch.setattr(launcher, "load_stack_with_recipes", lambda root, stack: (stk, recipes))
+monkeypatch.setattr(launcher, "load_stack", lambda d: stk)
+monkeypatch.setattr(launcher, "_derived_image", lambda s: "harnessed-test_stack:latest")
+monkeypatch.setattr(launcher, "_persist_mounts", lambda stack, project_path: [])
+monkeypatch.setattr(paths, "git_common_dir", lambda p: None)
+```
+
+`Path.home` is often stubbed to redirect filesystem operations:
+
+```python
+# tests/test_launcher_install.py:27-30
+def _home_in(monkeypatch, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    if claude_json is not None:
-        (home / ".claude.json").write_text(json.dumps(claude_json))
     monkeypatch.setattr(Path, "home", lambda: home)
     return home
 ```
 
-## Mocking
+---
 
-**Framework:** `monkeypatch` (pytest built-in) — no `unittest.mock`, no `pytest-mock`.
+## Exception assertions
 
-**What is mocked:**
-- Filesystem (`Path.home()`, env vars via `monkeypatch.setenv`)
-- External state (no network calls, no subprocess in unit tests)
-
-**What is NOT mocked:**
-- File I/O (use `tmp_path` for real file operations)
-- Pure functions (tested directly with real inputs)
-- Subprocess calls (integration tests use real subprocesses gated by `HARNESSED_PODMAN=1`)
-
-## Negative/Error Testing
-
-**Pattern:** `pytest.raises` with optional `match` to assert error message content.
+Use `pytest.raises` with a `match=` pattern to assert both the exception type and that the message contains the key term:
 
 ```python
+# tests/test_schema.py:39-42
 def test_npm_command_raises(self):
     r = _make_recipe(servers=[McpServer(name="s", command="npm", args=["install"])])
     with pytest.raises(RecipeLintError, match="pnpm"):
         validate_no_raw_npm(r)
-
-def test_floating_pin_is_rejected(tmp_path):
-    with pytest.raises(PinValidationError):
-        assemble(None, NEGATIVE_STACK, tmp_path)
 ```
-
-**Return-`None` testing:** Test that functions return `None` on bad input (not raise):
-```python
-def test_none_on_unparseable(self):
-    assert _cvss3_base("not-a-cvss-vector") is None
-```
-
-## Parametrize
-
-Used for multi-stack test coverage in integration tests:
 
 ```python
-@pytest.mark.parametrize("stack", REAL_STACKS)
-def test_stack_assembles_and_oracle_is_nonempty(stack, tmp_path):
-    assemble(None, stack, tmp_path)
-    _stk, caps = _oracle(stack)
-    total = len(caps.mcp_servers) + len(caps.skills) + ...
-    assert total > 0
+# tests/test_schema.py:93-95
+def test_missing_manifest_raises(self, tmp_path):
+    with pytest.raises(SchemaError, match="stack manifest not found"):
+        load_stack(tmp_path / "nonexistent")
 ```
 
-`REAL_STACKS` is computed at module load time by scanning `catalog/stacks/`.
-
-## Test Types
-
-**Unit Tests (default suite):**
-- Pure function tests: CVSS scoring, schema validators, path resolution
-- File emission tests: write JSON/config files into `tmp_path`, read back and assert
-- Hermetic: no network, no subprocess, no podman required
-- Scope: one module per test file; one behavior per test method
-
-**Integration Tests (assembly oracle — fast, no podman):**
-- `tests/test_recipes_integration.py` Layer 1: parse real catalog stacks, run full assembly into `tmp_path`
-- Tests that real catalog stacks resolve, assemble, and produce non-empty capability declarations
-- Still hermetic (no podman); runs in the default `pytest` invocation
-
-**Live Container Tests (podman-gated):**
-- `tests/test_recipes_integration.py` Layer 2: `build` + `test` against a running instance
-- Gated: `HARNESSED_PODMAN=1` env var required; skipped by default
-- Uses `@pytest.mark.skipif(not _PODMAN, reason="set HARNESSED_PODMAN=1 for live podman tests")`
-- Custom marker: `podman = pytest.mark.skipif(...)` defined at module level, applied as `@podman`
-- Runs `harnessed build <stack>` and `harnessed test <stack> --json` via subprocess, parses JSON output
-
-**E2E Tests:**
-- No separate E2E framework; live container tests serve as behavioral E2E
-- `harnessed test --json` output is the oracle: `report["ok"] is True`, capabilities cross-checked
-
-## Security-Sensitive Test Annotation
-
-Tests for security-critical code are annotated in the test file docstring:
-```python
-"""Tests for CVSS scoring and scan gate (C1 — security-critical code)."""
-```
-
-C1-tagged test files: `tests/test_scan.py`, `tests/test_schema.py`.
-
-## Coverage
-
-**Requirements:** No enforced minimum threshold in config.
-
-**View Coverage:**
-```bash
-mise exec -- uv run pytest --cov=harnessed --cov-report=term-missing
-```
-
-**Coverage gaps:** `capability.py` (live introspection) and `launcher.py` (podman invocation) are covered only by the podman-gated integration layer.
-
-## Negative Fixture Pattern
-
-The codebase uses a "negative fixture stack" in the catalog to test rejection paths:
+When testing that a function does NOT raise, call it and then make a positive assertion — do not rely on the absence of an exception as the only signal:
 
 ```python
-NEGATIVE_STACK = "claude_floating-recipe"
-
-def test_floating_pin_is_rejected(tmp_path):
-    with pytest.raises(PinValidationError):
-        assemble(None, NEGATIVE_STACK, tmp_path)
+# tests/test_schema.py:35-36
+def test_clean_recipe_passes(self):
+    r = _make_recipe()
+    validate_no_raw_npm(r)  # must not raise
 ```
-
-The fixture (`catalog/stacks/claude_floating-recipe/`) is a real catalog entry that deliberately violates the pin gate. Tests use `None` as `root` to resolve against the real catalog.
 
 ---
 
-*Testing analysis: 2026-06-27*
+## Warning callback testing
+
+Functions that accept a `warn` callback are tested by passing `warns.append`:
+
+```python
+# tests/test_emit.py:162-166
+def test_none_text_returns_none_silently(self):
+    warns: list[str] = []
+    assert read_baked_settings(None, warn=warns.append) is None
+    assert warns == []  # absent file / cp failure is not a warning
+
+def test_malformed_json_returns_none_and_warns(self):
+    warns: list[str] = []
+    assert read_baked_settings("{not json", warn=warns.append) is None
+    assert len(warns) == 1  # a recipe wrote broken JSON — warn, do not crash
+```
+
+---
+
+## Filesystem fixture setup in tests
+
+When a test needs an on-disk fixture (recipe dir, stack dir, etc.), create it inline using `tmp_path`:
+
+```python
+# tests/test_schema.py:97-103
+def test_minimal_stack_loads(self, tmp_path):
+    d = tmp_path / "my-stack"
+    d.mkdir()
+    (d / "stack.yaml").write_text("name: my-stack\nharness: claude\nrecipes: []\n")
+    stk = load_stack(d)
+    assert stk.name == "my-stack"
+    assert stk.harness == "claude"
+```
+
+Avoid writing to real catalog dirs. Pass `tmp_path` or a subdir as the `root` parameter to loaders that accept it.
+
+---
+
+## Parametrize for value coverage
+
+Use `pytest.mark.parametrize` to cover multiple valid/invalid values without repetition:
+
+```python
+# tests/test_persist_allowlist.py:44-48
+@pytest.mark.parametrize("sub", [".ssh", ".aws", ".gnupg"])
+def test_sensitive_dirs_denied_even_if_allowlisted(self, home, sub):
+    target = home / sub
+    target.mkdir()
+    _write_allowlist(str(target))
+    with pytest.raises(PersistDeniedError):
+        persist.resolve_global_persist(str(target))
+```
+
+---
+
+## Regression tests
+
+Regression tests carry an explicit comment identifying what was broken:
+
+```python
+# tests/test_emit.py:193-197
+def test_baked_hooks_preserved_and_grant_added(self):
+    # REGRESSION proof: the bug was that baked hooks were silently dropped at runtime.
+    baked = {"hooks": {"PreToolUse": [{"matcher": "Bash"}]}}
+    merged = merge_settings(baked, _REQUIRED)
+    assert merged["hooks"] == {"PreToolUse": [{"matcher": "Bash"}]}
+```
+
+---
+
+## Mutation safety tests
+
+When a function must not mutate its inputs (e.g. functions using `deepcopy`), assert the original is unchanged:
+
+```python
+# tests/test_emit.py:231-234
+def test_does_not_mutate_input(self):
+    baked = {"permissions": {"allow": ["mcp__other"]}}
+    merge_settings(baked, _REQUIRED)
+    assert baked == {"permissions": {"allow": ["mcp__other"]}}  # deepcopy — caller's dict safe
+```
+
+---
+
+## Podman-gated tests
+
+Tests that require a running podman instance are skipped by default and opt-in via the `HARNESSED_PODMAN=1` environment variable:
+
+```python
+# tests/test_persist_mounts.py — pattern
+import pytest
+import os
+
+@pytest.mark.skipif(not os.environ.get("HARNESSED_PODMAN"), reason="HARNESSED_PODMAN not set")
+def test_workspace_survives_fresh_relaunch(...): ...
+```
+
+```python
+# tests/test_recipes_integration.py:34
+ROOT = Path(__file__).resolve().parents[1]  # repo root (HARNESSED_DIR for catalog resolution)
+```
+
+Fast tests (no podman) run in default CI. Podman tests run in a separate environment with `HARNESSED_PODMAN=1`.
+
+---
+
+## What to test
+
+| Function type | What to assert |
+|---|---|
+| Parser / loader | Required fields accepted, missing fields raise `SchemaError` with the field name in the message, invalid values raise with the bad value in the message, valid defaults produce the right output |
+| Emitter | Output file path is correct, JSON content matches expected structure, idempotent (reset then re-emit gives same result) |
+| Path resolver | XDG fallbacks, env overrides, trailing-slash normalization, different inputs produce different outputs |
+| Subprocess probe | `returncode == 0` is the only signal, exceptions are caught and return a safe fallback |
+| Security validator | Traversal attempts (`../`), absolute paths, and sensitive paths are rejected; valid inputs pass |
+
+Do not write tests that only verify no exception is raised. Every test body must have at least one `assert`.

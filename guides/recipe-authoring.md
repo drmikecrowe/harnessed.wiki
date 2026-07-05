@@ -57,6 +57,27 @@ skills:                         # standalone skill dirs shipped by this recipe
   - path: skills/<skill-name>   # relative to the recipe dir; leaf name = harness-native target
 commands:                       # same shape as skills
   - path: commands/<cmd-name>
+
+# --- Persistence layer (optional) ---
+persist:                        # list of entries; each declares scope + location for one data item
+  - name: <dir-or-file>        # for location: host — target name at container home (~/<name>)
+    scope: workspace            # workspace | project | global
+    location: host              # host | in_repo
+  - name: <item>               # for location: in_repo — name inside the mounted workspace
+    scope: workspace
+    location: in_repo
+    vcs: ignored                # tracked | ignored (ignored → harnessed adds .gitignore entry)
+  - path: /abs/path/on/host    # for scope: global — real host path (must be in persist-allowlist)
+    scope: global
+
+# --- One-time init (optional) ---
+init:                           # run once per project, gated on marker existence
+  marker:
+    scope: workspace            # workspace | project (NOT global)
+    location: host              # host | in_repo — same axes as persist:
+    name: <dir-name>            # for host: the persist dir name; for in_repo: workspace-relative path
+    file: <subpath>             # OPTIONAL — specific file/dir under name to check
+  run: <shell-command>          # required — runs in a transient podman run --rm, no secrets
 ```
 
 Notes:
@@ -67,13 +88,196 @@ Notes:
 - The assembler **fans** each skill/command dir into the harness-native profile path
   (`.claude/skills/<leaf>`, `.claude/commands/<leaf>`) and **fails fast on name collision**
   (design §7).
-- Forward-parsed fields (`plugins`, `deps`, `hooks`, `extensions`) are accepted but only exercised
+- Forward-parsed fields (`plugins`, `deps`, `extensions`) are accepted but only exercised
   where relevant; see [`catalog/recipes/omp/recipe.yaml`](../../catalog/recipes/omp/recipe.yaml) for `extensions`.
+- `hooks` is a TYPED field (GAP 2): `{EventName: [{command, matcher?}]}`, merged by the assembler
+  into the profile's `settings.json` using Claude Code's native hook shape. `command` runs INSIDE
+  Claude Code's own hook runner every time the event fires (not a launcher-side, once-per-project
+  mechanism — that's `init:`, see above). See [`catalog/recipes/caveman/recipe.yaml`](../../catalog/recipes/caveman/recipe.yaml)
+  for a first-run `SessionStart` reminder example.
 
 If a recipe needs to install tooling into the stack image, it ships a `Dockerfile` alongside
 `recipe.yaml`. The assembler concatenates the Dockerfile bodies of all recipes in the stack's recipe
 order, prepends `FROM harnessed-${HARNESS}:latest`, and builds the derived `harnessed-<stack>`
 image from the result. See "Worked example 3" for the full pattern.
+
+### Persistence (`persist:`)
+
+A recipe can declare persistent storage — directories or files that survive `--fresh` relaunches and
+accumulate data across sessions. Each entry is a two-axis declaration: **scope** (what identifies the
+owning context) and **location** (where the data lives).
+
+#### Scope axis
+
+| `scope` | Keyed by | Survives? |
+| --- | --- | --- |
+| `workspace` | Resolved launch path | Per worktree — different dir for every checkout |
+| `project` | `git-common-dir` (`git rev-parse --git-common-dir`) | Shared across all worktrees of one checkout; does NOT survive an independent clone |
+| `global` | A real host path (from `path:`) | Shared across all projects; must be pre-registered in `~/.config/harnessed/persist-allowlist` |
+
+**`workspace`** is the right default for most recipes. Use **`project`** when the data is logically
+per-repository and should be consistent whether you're on `main`, a feature branch, or a hotfix
+worktree. Use **`global`** only for tools that maintain one shared knowledge base across all your
+projects (e.g., a personal-memory or brain tool).
+
+#### Location axis
+
+| `location` | Where the data lives |
+| --- | --- |
+| `host` | harnessed-managed directory at `$XDG_DATA_HOME/harnessed/persist/<recipe>/<hash>/<name>/`. Bind-mounted into the container at `~/<name>`. No repo involvement. |
+| `in_repo` | Inside the workspace already mounted by the launcher. No extra bind-mount; the container reads/writes through the existing workspace mount. Requires `vcs:`. |
+
+When `location: in_repo`, the `vcs:` field is required:
+
+- `vcs: tracked` — the item is (or will be) committed. harnessed takes no `.gitignore` action.
+- `vcs: ignored` — the item stays local, not committed. harnessed idempotently appends `<name>` to
+  `.gitignore` at launch. No-op when not in a git repo.
+
+#### Valid combinations
+
+| `scope` | `location` | Effect |
+| --- | --- | --- |
+| `workspace` | `host` | harnessed-managed dir, keyed by workspace path. Mounted at `~/<name>`. **Most common.** |
+| `project` | `host` | harnessed-managed dir, keyed by `git-common-dir`. Shared across all worktrees. |
+| `global` | *(set `path:` instead of `name:`)* | Real allowlisted host path; path-preserving mount. |
+| `workspace` or `project` | `in_repo` | Item inside the workspace; no extra mount. `vcs:` required. |
+
+`scope: repo` and `location: external` are **reserved** for a future release — the schema rejects
+them with a clear error today.
+
+#### Disambiguation: recipe `persist:` vs. stack `state.session_state`
+
+These are different fields that control different things.
+
+- **`persist:` in a recipe** — tool-specific data (a CBM index, beads config, context notes).
+  Recipe-level; described here.
+- **`state.session_state` in a stack** — where Claude's *conversation history* (`projects/`,
+  `history.jsonl`) lands: `host` (default, shared with `~/.claude` on the host) or `volume`
+  (throwaway, per-instance). See the [stacks guide](stacks.md).
+
+A recipe's `persist:` entries do not affect session history. A stack's `session_state: volume` does
+not affect recipe persist data. They are orthogonal.
+
+#### Worked example
+
+[`catalog/recipes/context-mode/recipe.yaml`](../../catalog/recipes/context-mode/recipe.yaml) is the
+reference implementation. It ships a skill that writes notes to `~/.context-mode`, and declares that
+directory as `workspace + host` so notes survive `--fresh` relaunches:
+
+```yaml
+persist:
+  - name: .context-mode
+    scope: workspace
+    location: host
+```
+
+harnessed maps this to `$XDG_DATA_HOME/harnessed/persist/context-mode/<workspace_hash>/.context-mode/`
+and bind-mounts it at `~/.context-mode` read-write. The `<workspace_hash>` is `sha1(project_path)[:8]`
+— different for `/home/user/proj-a` and `/home/user/proj-b`, so the two projects never share notes.
+
+To inspect or prune persist data:
+
+```bash
+harnessed-tools persist-list
+harnessed-tools persist-prune --recipe context-mode --project /path/to/proj --yes
+# For project-scope entries (shared across worktrees of one checkout):
+harnessed-tools persist-prune --recipe beads --project /path/to/proj --scope project --yes
+```
+
+### One-time init (`init:`)
+
+Some recipes need a **one-time per-project setup** that can't happen at image build time — because
+the project isn't mounted during `podman build`. `bd init`, for example, creates `.beads/` inside
+the mounted project dir; there is no project to initialize at build time.
+
+The `init:` block wires this into the launcher lifecycle. The launcher checks a host-side **marker**
+before every `harnessed launch` (and you can run it explicitly with `harnessed init <stack>`). If
+the marker path doesn't exist, it runs the init command in a transient one-shot container with the
+same project + persist bind-mounts as a normal launch, then exits. Subsequent launches see the
+marker and skip the step — idempotent by construction.
+
+```yaml
+init:
+  marker:
+    scope: project        # workspace | project — same scope axis as persist:
+    location: host        # host | in_repo — same location axis as persist:
+    name: .beads          # for location: host — the persist dir name (resolves to ~/<name> in container)
+                          # for location: in_repo — a path relative to the workspace root
+    file: config          # OPTIONAL — a specific file/dir under 'name' to check; absent = check name itself
+  run: bd init --quiet --stealth   # required — the shell command to run inside a transient container
+```
+
+**Scope/location reuse:** `init.marker` uses the same vocabulary as `persist:`, but `scope: global`
+is explicitly rejected (a global path can't mark per-project initialization). The marker path
+resolves via the same `paths.persist_project_dir` / `paths.persist_workspace_dir` helpers that
+`_persist_mounts` uses, so the marker always points at the same directory the persist entry mounts.
+
+**No secrets:** `harnessed init` uses a transient `podman run --rm` with no pod, no hatago, and
+zero secrets/varlock involvement — same principle as `harnessed build` (both must always work
+without credentials).
+
+**Hard failure:** a non-zero exit from `run` is a hard error that aborts with a clear message.
+An agent working against a half-initialized tool is worse than an explicit failure.
+
+#### Worked example
+
+[`catalog/recipes/beads/recipe.yaml`](../../catalog/recipes/beads/recipe.yaml) is the reference
+implementation. It host-persists `.beads/` under `scope: project` (shared across all worktrees)
+and runs `bd init --quiet --stealth` once to create it:
+
+```yaml
+persist:
+  - name: .beads
+    scope: project
+    location: host
+
+init:
+  marker:
+    scope: project
+    location: host
+    name: .beads
+  run: bd init --quiet --stealth
+```
+
+Because `persist:` mounts `$XDG_DATA_HOME/harnessed/persist/beads/<project-hash>/.beads/` at
+`~/.beads`, and the Dockerfile bakes `ENV BEADS_DIR=/home/harnessed/.beads`, the init command
+runs against the right location — always, regardless of which directory the agent is working in.
+
+After `harnessed build claude_beads`:
+
+```bash
+harnessed init  claude_beads              # explicit one-time init (or just: harnessed claude_beads)
+harnessed claude_beads                    # auto-checks init; skips if .beads/ already exists
+harnessed init  claude_beads             # idempotent — prints "already initialized", exits 0
+```
+
+**WHY this exists and not an agent-driven alternative:** "have the agent run `bd init` on first
+use" is nondeterministic — the agent might not, especially in a new project with no context. A
+Dockerfile `RUN bd init` is impossible (no project mounted at build time). The `init:` mechanism
+gives recipe authors a deterministic, harness-independent hook that fires before the agent ever
+starts, so every project begins in a known state.
+
+### Recipe conflicts (`conflicts:`)
+
+Some recipes are mutually exclusive — most commonly, two recipes that each claim to be the agent's
+**sole** cross-session memory store (each ships a `rules:`/instruction entry telling the agent to
+use it exclusively). Combining them in one stack doesn't fail to build, but silently gives the
+agent two contradictory sets of workflow instructions.
+
+```yaml
+conflicts: [<other-recipe-name>]
+```
+
+`load_stack_with_recipes` checks every recipe's `conflicts:` list against the full set of recipes
+in the stack and raises a `SchemaError` (at `harnessed build`/`test` time, before any container is
+touched) if two conflicting recipes are both present. The check is **symmetric** — either recipe
+declaring the other is enough; you don't need to add `conflicts:` to both sides, though doing so
+makes the incompatibility discoverable from either recipe's file.
+
+Worked example: [`catalog/recipes/beads/recipe.yaml`](../../catalog/recipes/beads/recipe.yaml) and
+[`catalog/recipes/agent-carnet/recipe.yaml`](../../catalog/recipes/agent-carnet/recipe.yaml) each
+declare `conflicts: [agent-carnet]` / `conflicts: [beads]` — both are persistent-memory tools that
+instruct the agent to treat themselves as the sole memory store.
 
 ## Worked example 1: the `time` recipe (stdio MCP + a standalone skill)
 

@@ -64,7 +64,7 @@ unless explicitly approved.
 ## Scope note
 
 This is a core feature (schema + assemble + emit + launcher + the new per-stack hatago build + tests
-+ docs), comparable to the startup-hooks feature (`docs/todos/2026-06-29-startup-hooks.md`). It is
++ docs), comparable to the startup-hooks feature ([2026-06-29-startup-hooks.md](2026-06-29-startup-hooks.md)). It is
 **separable** from any single recipe: the affected recipe PLANs (serena / codebase-memory-mcp /
 tokensave) document it as a phased dependency and ship nothing until it lands (or use the hand-bake
 stopgap with explicit approval). Building the feature itself is a scope decision for the user, not an

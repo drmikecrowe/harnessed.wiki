@@ -23,6 +23,7 @@ planning notes — it's mirrored into the [main repo](https://github.com/drmikec
 - [Service authoring](guides/service-authoring.md)
 - [Stacks](guides/stacks.md)
 - [Secrets (varlock + 1Password)](guides/secrets.md)
+- [Container filesystem layout](guides/container-filesystem.md)
 - [Troubleshooting](guides/troubleshooting.md)
 
 ## Codebase map
@@ -36,9 +37,9 @@ reference. Regenerate periodically rather than hand-editing.
 
 ## Planning & roadmap
 
-- **[ROADMAP](todos/ROADMAP.md)** — the living forward plan: status, ranked open work, item specs, open
-  decisions. Start here for "what's next."
-- [todos/](todos/) — dated task write-ups, one per topic, referenced from ROADMAP.
+- **[ROADMAP](ROADMAP.md)** — the living status/decision-history doc: what shipped, why work was
+  sequenced this way, open decisions. Ranked open work itself now lives in `bd` (this project's
+  issue tracker) — see `bd ready` / `bd list --status=open`, not a markdown list here.
 - [done/](done/) — closed-out planning docs kept for audit trail.
 
 ## Research & prompts

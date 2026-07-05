@@ -10,7 +10,7 @@
 > `~/.omp/agent` directory, `agent.db` included. That code's own comment states the rationale
 > directly: *"the user runs these containers as their primary omp — the host is not a separate
 > source of truth."* Read against the governing principle established in
-> [2026-07-02-cross-harness-identity-and-rules.md](../todos/2026-07-02-cross-harness-identity-and-rules.md)
+> [cross-harness-identity-and-rules.md](cross-harness-identity-and-rules.md)
 > — containerize the *configuration*, not the *storage* — the shipped full-share is **correct**,
 > not a regression from this doc's original caution. Full host-state sharing is what guarantees
 > conversations/usage/sessions stay coherent across every omp-harness stack *and* native host omp,

@@ -1,171 +1,227 @@
-# Codebase Concerns
+# Technical Concerns & Debt
 
-**Analysis Date:** 2026-06-27
-
-## Tech Debt
-
-**Dead dual-scan subsystem:**
-- Issue: `src/harnessed/scan.py` contains a full gating scanner (`ScanError`, `run_source_scan`, `run_image_scan`, `run_snyk_container_scan`, Socket.dev handling) that predates the host-native restructure. `launcher.py` does NOT import `scan.py` — none of it runs during `harnessed build`. The in-image advisory scan (`catalog/base/harnessed-scan`, emitted by `emit.write_derived_dockerfile`) is the current model. The old gating model is dead code.
-- Files: `src/harnessed/scan.py`, `src/harnessed/cli.py`
-- Impact: Reader confusion — two scan systems, one dead. Any engineer reading the code sees `ScanError` ("the build must abort") and assumes the build aborts on HIGH+ findings; it does not. The `harnessed-tools` CLI entrypoint (`cli.py`) also imports the dead scanner functions.
-- Fix approach: Documented in `docs/todos/2026-06-26-remove-pre-restructure-scan-py.md`. Decide if `run_image_scan_online` (nightly rescan) is still needed; if so, retain only that and remove the gating/container/source-scan + Socket.dev code. Evaluate whether `harnessed-tools` (`cli.py`) is itself fully legacy.
-
-**`harnessed-tools` CLI is likely legacy:**
-- Issue: `pyproject.toml` registers `harnessed-tools = "harnessed.cli:main"` as a CLI entrypoint. `ARCHITECTURE.md` and `CLAUDE.md` both state "no tool container; assembly runs in-process." The launcher (`launcher.py`) calls `assemble()` directly — `harnessed-tools assemble` is a parallel, unused path.
-- Files: `src/harnessed/cli.py`, `pyproject.toml`
-- Impact: Installs an extra binary that does nothing in normal operation. Imports dead scanner code.
-- Fix approach: Decide fate (see `docs/todos/2026-06-26-remove-pre-restructure-scan-py.md`); if keeping, strip the scan subcommands.
-
-**HATAGO_PORT defined in three places:**
-- Issue: Port 3535 and the `http://localhost:3535/mcp` endpoint are independently defined in `src/harnessed/paths.py` (line 20), `src/harnessed/emit.py` (lines 30–31), and `src/harnessed/capability.py` (lines 48, 54). The canonical location should be `paths.py`, but `emit.py` and `capability.py` define their own copies.
-- Files: `src/harnessed/paths.py`, `src/harnessed/emit.py`, `src/harnessed/capability.py`
-- Impact: If the port changes, must be updated in three places. `capability.py` reads `HATAGO_PORT` from env at import time but `emit.py` does not — a mismatch if the port is ever overridden.
-- Fix approach: Have `emit.py` and `capability.py` import `HATAGO_PORT` from `paths.py`.
-
-**`_service_refs` in launcher ignores catalog root context:**
-- Issue: `_service_refs(stack)` in `launcher.py` (line 525–531) calls `load_stack_with_recipes(None, stack)` — hardcoded `None` means it always resolves across the full catalog roots. If a build was driven with `--root <test-fixture-dir>`, the service resolution in `_ensure_services` uses the production catalog, not the test root.
-- Files: `src/harnessed/launcher.py` (line 525)
-- Impact: Low risk in production (only one root in normal use); in integration tests the service catalog is the production catalog regardless of `--root`.
-- Fix approach: Thread the `root` parameter from `_build_stack` through `_service_refs`/`_ensure_services`.
-
-**Web site has drifted from current documentation:**
-- Issue: The `web/` Astro site was built against an earlier model. Key concepts (host-native Python CLI, `catalog/agents/`, no tool container, the `harnessed build` flow) are not reflected in the site's copy. The current vocabulary (agent / recipe / service / stack) differs from what the site uses.
-- Files: `web/src/`, `web/src/components/`, `web/src/pages/`
-- Impact: New users reading the website get incorrect mental model. Install instructions on the site may contradict `README.md`.
-- Fix approach: Documented in `docs/todos/2026-06-26-overhaul-web-folder-to-match-new-docs.md`. Audit `web/src` against `ARCHITECTURE.md`, `README.md`, `docs/harnessed-design.md`; re-derive copy from the canonical markdown.
-
-**`profiles/` directory committed to repo root:**
-- Issue: The design says profiles are emitted to `$XDG_DATA_HOME/harnessed/profiles/` (not the repo). A `profiles/` directory exists in the repo root and is listed in `.gitignore` (`/profiles/`). The directory itself is gitignored, but it holds stale built artifacts from previous runs (e.g., `antigravity-time`, `claude-multi`, `codex-time`, `floating-test`, etc.).
-- Files: `profiles/` (repo root)
-- Impact: The directory is gitignored so it can't be accidentally committed, but its presence in the repo root is confusing and indicates the XDG path migration may not be fully adopted.
-- Fix approach: Delete the local `profiles/` directory; confirm `paths.profiles_root()` (`$XDG_DATA_HOME/harnessed/profiles/`) is consistently used everywhere.
-
-## Known Bugs / Gaps
-
-**Advisory scan never gates the build:**
-- Symptoms: `harnessed build <stack>` completes successfully even when the in-image scan (`harnessed-scan`) finds HIGH or CRITICAL CVEs. The scan is strictly advisory — it reports and writes `scan-report.json` but never fails the build.
-- Files: `src/harnessed/emit.py` (line 144: "ADVISORY"), `src/harnessed/launcher.py` (`_surface_scan_report`)
-- Trigger: Any recipe that installs a dependency with a known HIGH+ CVE.
-- Workaround: Check `~/.local/share/harnessed/profiles/<stack>/scan-report.json` manually after build; the launcher prints a one-line advisory if crit/high > 0.
-
-**No automated CI for the Python CLI:**
-- Symptoms: The only CI workflow (`.github/workflows/deploy-web.yml`) deploys the `web/` Astro site. There is no CI workflow that runs `pytest` against the Python CLI, checks types, or lints.
-- Files: `.github/workflows/` (only `deploy-web.yml`)
-- Impact: Regressions in `launcher.py`, `schema.py`, `assemble.py`, `capability.py` are not caught until a human runs tests locally.
-- Fix approach: Add a GitHub Actions workflow that runs `uv run pytest` on push/PR.
-
-**No user-facing install script:**
-- Symptoms: Installation requires the user to already have both podman and uv/pipx, then manually run `uv tool install ./harnessed`. There is no single bootstrap script new users can run.
-- Files: `README.md`, `src/harnessed/paths.py`
-- Impact: High barrier to first-time setup. Blocks adoption.
-- Fix approach: Documented in `docs/todos/2026-06-26-plan-user-install-script.md`. Requires design decisions on delivery method (hosted curl script vs checked-in `install.sh`), whether to install podman, and source (PyPI vs repo).
-
-## Security Considerations
-
-**Advisory-only supply chain scan:**
-- Risk: The in-image `harnessed-scan` layer surfaces CVE findings but does NOT abort the build. A recipe installing a dependency with CRITICAL CVEs produces a `scan-report.json` and a warning — but the image is built and can be launched.
-- Files: `catalog/base/harnessed-scan`, `src/harnessed/emit.py` (line 145: scan is advisory only)
-- Current mitigation: One-line advisory summary printed at the end of `harnessed build`; `scan-report.json` written to the profile dir.
-- Recommendations: Consider making HIGH+ findings an opt-in gate (`--strict-scans`), or at minimum surface the finding count prominently in `harnessed list`.
-
-**omp agent dir is rw-mounted and fully shared with host:**
-- Risk: The `~/.omp/agent` directory (containing auth credentials, config, usage, and sessions) is bind-mounted rw into the omp container. A compromised or misbehaving AI agent inside the container can read/modify the host's omp credentials and all session data.
-- Files: `src/harnessed/launcher.py` (`_omp_agent_mount`, line 489–510)
-- Current mitigation: Documented trade-off; SQLite WAL coordinates concurrent writes.
-- Recommendations: Consider a copy-on-start model (as used for `.claude.json`) for sensitive auth files, or at minimum mount `agent/auth*` files ro.
-
-**Antigravity harness re-prompts OAuth every fresh launch (no credential persistence):**
-- Risk: Without an in-pod keyring, the `agy` harness stores no OAuth tokens across container recreates. Every `--fresh` launch requires the user to complete a browser OAuth flow. In a future scenario where the user delegates an automated session, it would re-prompt unexpectedly.
-- Files: `src/harnessed/launcher.py` (no `_antigravity_auth_mount`), `catalog/agents/antigravity/`
-- Current mitigation: Documented as a known limitation.
-- Recommendations: Documented in `docs/todos/2026-06-21-persist-agy-auth-via-in-pod-keyring.md`. Implement an in-pod gnome-keyring with a harnessed-owned state dir.
-
-## Performance Bottlenecks
-
-**Base image rebuild on every `harnessed build <stack>`:**
-- Problem: `_build_stack` always calls `_build_base_image(rt)` (line 225), which re-runs `podman build` on `harnessed-base` on every stack build. The build is layer-cached and is a no-op when unchanged, but the `podman build` subprocess still runs and checks the cache.
-- Files: `src/harnessed/launcher.py` (line 225, `_build_base_image`)
-- Cause: Ensures that a stale base never silently propagates; the comment acknowledges "cache-backed: a no-op when the base Dockerfile is unchanged."
-- Improvement path: Could skip if the base Dockerfile mtime matches a stored hash, but the current design is simple and correct.
-
-**Temporary container create/rm cycle for baked extension extraction:**
-- Problem: `_merge_baked_extensions` and `_surface_scan_report` each run `podman create <image>` + `podman cp` + `podman rm` to extract files from the built image. This adds two sequential temp-container lifecycles per stack build.
-- Files: `src/harnessed/launcher.py` (lines 278–332)
-- Cause: No podman API for direct file extraction without a running container.
-- Improvement path: These can be parallelized into a single temporary container per build (create once, copy both artifacts, rm once).
-
-## Fragile Areas
-
-**Apple `container` runtime is unsupported (hardcoded `localhost:3535`):**
-- Files: `src/harnessed/emit.py` (line 31: `HATAGO_ENDPOINT = "http://localhost:3535/mcp"`), `src/harnessed/capability.py` (line 48), all harness Dockerfiles baking MCP config
-- Why fragile: The current design assumes the harness and hatago containers share `localhost` via a pod/`--network container:`. Apple `container` runs one lightweight VM per container with no shared netns — `localhost:3535` from the harness container cannot reach hatago.
-- Safe modification: Do not change the endpoint without addressing the full matrix (`.mcp.json`, opencode's `~/.config/opencode`, gemini's `~/.gemini/settings.json`, antigravity's `mcp_config.json`, codex's `config.toml`).
-- Full solution documented in `docs/todos/2026-06-21-apple-container-named-network-mcp-endpoint.md`.
-
-**`launch_headless` parses instance name from stdout with regex:**
-- Files: `src/harnessed/capability.py` (lines 237–243)
-- Why fragile: Instance name is parsed via `re.search(r"Isolated pod running headless:\s+(\S+)", combined)` from the combined stdout+stderr of the `harnessed` subprocess. Any change to the success message in `launcher.py` (line 709) silently breaks the capability test.
-- Safe modification: When changing the success message in `launcher.py`, update the regex in `capability.py` simultaneously. Consider exporting the instance name via a machine-readable channel (e.g., a temp file or env var) instead.
-
-**`_session_active` uses `podman top` output parsing:**
-- Files: `src/harnessed/launcher.py` (lines 356–367)
-- Why fragile: `_session_active` determines whether a session is live by running `podman top <inst> comm` and checking if any non-`sleep` process exists. If the `prune` command runs while a harness is mid-startup (before it execs into the shell), it may incorrectly prune an instance. Also, `podman top` output format is not guaranteed stable across podman versions.
-- Safe modification: Add a startup/ready marker file inside the container before exec.
-
-**Schema parser is tolerant of unknown fields without warning:**
-- Files: `src/harnessed/schema.py` (docstring: "tolerant of unknown fields")
-- Why fragile: Misspelled recipe fields (e.g. `skkills:` instead of `skills:`) are silently ignored. There is no validation that unknown top-level keys in `recipe.yaml` are flagged.
-- Safe modification: Acceptable for forward-compat; consider adding a `--strict` mode for recipe authors.
-
-## Scaling Limits
-
-**Single hatago port (3535) — no multi-stack port allocation:**
-- Current capacity: All stacks use port 3535 inside their pod. Multiple stacks running simultaneously each have their own pod/netns, so there is no port conflict inside containers.
-- Limit: Shared-service sidecars are published on fixed host ports (defined in `service.yaml`). Running two instances of the same stack against two projects shares one service container — this is by design but means concurrent sessions that modify service state will interfere.
-- Scaling path: Service containers are intentionally shared; this is documented as an intentional design choice.
-
-## Dependencies at Risk
-
-**`hatago-mcp-hub` is run via `pnpm dlx` (latest):**
-- Risk: `pnpm dlx @himorishige/hatago-mcp-hub` pulls the latest npm release at build time. If the hatago API changes (e.g., config schema, CLI flags, transport default), the baked hatago image silently adopts the new version.
-- Impact: A breaking hatago release could cause `harnessed build` or `harnessed test` to fail without a code change.
-- Migration plan: Pin `@himorishige/hatago-mcp-hub` to a specific version in `catalog/base/Dockerfile.hatago`. The `pnpm-workspace.yaml` `minimumReleaseAge` policy (if applied to the hatago build) would add quarantine time.
-
-**`ruamel.yaml` pinned to `>=0.18,<0.19`:**
-- Risk: `ruamel.yaml` 0.18.x is the current stable series; `<0.19` is forward-compatible. Not a risk today but the project should track when 0.19 is released.
-- Impact: If 0.19 has breaking API changes, the pin protects the project; the pin will need updating with testing.
-- Migration plan: No action needed now; track ruamel.yaml releases.
-
-## Missing Critical Features
-
-**No CI for the Python CLI:**
-- Problem: No GitHub Actions workflow runs `pytest`, type checks (`mypy`/`pyright`), or linting (`ruff`) on the Python source.
-- Blocks: Confident refactoring, accepting external contributions, automated regression detection.
-
-**No PyPI publication:**
-- Problem: `pyproject.toml` has the project configured (`name = "harnessed"`, `version = "0.1.0"`) but there is no workflow or documentation for publishing to PyPI.
-- Blocks: The planned one-shot install script (`docs/todos/2026-06-26-plan-user-install-script.md`) requires either a PyPI release or a git-hosted install.
-
-## Test Coverage Gaps
-
-**`launcher.py` has zero direct unit tests:**
-- What's not tested: All pod lifecycle operations (`_build_stack`, `launch`, `_attach`, `_pod_teardown`, `_merge_baked_extensions`, `_surface_scan_report`). These are integration-only paths requiring a live podman.
-- Files: `src/harnessed/launcher.py` (1082 lines), `tests/` (no `test_launcher.py`)
-- Risk: Regressions in mount arg assembly, image build order, stale-image detection, or pod creation go undetected until a live run.
-- Priority: High. The pure helper functions (`_img_differs`, `_build_mount_args`, `_claude_config_seed_mount`, `_omp_agent_mount`) are unit-testable without podman and should be extracted and tested.
-
-**`capability.py` pure functions are partially tested:**
-- What's not tested: `expected_capabilities` (stack + recipe fixture), `build_report` (expected vs live diff logic), `_exec` wrapper behavior.
-- Files: `src/harnessed/capability.py`, `tests/` (no dedicated capability unit test)
-- Risk: Manifest-oracle logic could silently diverge from what the live introspection produces.
-- Priority: Medium. `build_report` is a pure function and fully testable.
-
-**No test for `_service_refs`/`_ensure_services`:**
-- What's not tested: Service resolution, `_wait_service`, the service-refs-to-ensure-services flow.
-- Files: `src/harnessed/launcher.py` (lines 520–566)
-- Risk: Service port mismatches or resolution failures surface only during live stack launches.
-- Priority: Medium.
+Generated 2026-07-05. Prioritized by severity. Cites file:line where concrete.
 
 ---
 
-*Concerns audit: 2026-06-27*
+## HIGH
+
+### H-1 — `launcher.py` is a 1,937-line god module with 78 functions
+
+`src/harnessed/launcher.py` contains the full launch lifecycle, image build orchestration, mount
+construction for every credential type (SSH, GPG, 1Password, YubiKey), firewall, persistence,
+secrets resolution, service management, CLI command definitions, and the Typer app. It has no unit
+tests of its own (see M-1 below — only integration tests via `tests/test_launcher_install.py` and
+`tests/test_launcher_init.py`). Adding or changing any credential-forwarding path requires
+reasoning across all 78 functions at once.
+
+**Risk:** any refactor, credential path change, or new harness type touches a monolith with no
+isolation seam. Bugs in `_ssh_agent_args`, `_gnupg_mounts`, `_credential_forward_args` are hard to
+unit-test because they depend on host filesystem state.
+
+**Direction:** Split into focused sub-modules (e.g. `mounts.py`, `images.py`, `services.py`) with
+thin public interfaces. The existing `scan.py`, `persist.py`, `paths.py` pattern already shows the
+right shape — `launcher.py` hasn't been split yet.
+
+---
+
+### H-2 — macOS 1Password socket relay is PENDING VERIFICATION (unverified on real hardware)
+
+`src/harnessed/launcher.py:836-868` — `_macos_op_socket_mount_source` is explicitly marked
+`PENDING VERIFICATION (macOS-gated — I could not test this from Linux)`. The function attempts to
+reverse-forward the 1Password agent socket into the podman machine VM. If the reverse-forward fails,
+the caller falls back gracefully with a user-facing warning, but the fallback path (raw host socket)
+is likely also broken on macOS (host unix sockets don't traverse the VM boundary). The note at
+`launcher.py:895` confirms users will see a yellow warning and the flow is untested.
+
+Additionally, `launcher.py:850` explicitly notes Docker Desktop is not wired:
+```python
+return None  # Docker Desktop uses a different relay; not wired yet (see the todo).
+```
+
+**Risk:** Any macOS user with 1Password SSH agent forwarding silently gets a non-functional SSH
+agent mount. Commit signing and `git push` over SSH will fail without feedback beyond the warning.
+
+**Direction:** Verify on macOS hardware per `docs/todos/2026-06-30-macos-ssh-agent-forwarding.md`,
+or add a hard `[yellow]warning[/yellow]` that macOS SSH agent forwarding is not yet supported
+instead of a partial attempt that fails silently.
+
+---
+
+### H-3 — In-container GPG signing is incomplete (scoped follow-up not tracked)
+
+`src/harnessed/launcher.py:1004-1005` states that full openpgp GPG signing in-container (for
+non-YubiKey keys, even via agent) is a "scoped follow-up." The current `_gnupg_mounts` correctly
+avoids mounting `private-keys-v1.d/` (prevents secret exfil), but the consequence is that software
+GPG keys cannot sign commits in-container. The follow-up is mentioned only in a comment pointing at
+`docs/todos/2026-06-30-macos-ssh-agent-forwarding.md`, which may not be tracked as a `bd` issue.
+
+**Risk:** Users expecting GPG commit signing via software keys (not YubiKey) will get a silent
+failure (git commit succeeds, gpg signing fails or falls back unsigned depending on git config).
+
+---
+
+## MEDIUM
+
+### M-1 — Missing unit tests for four source modules
+
+The following `src/harnessed/` modules have no corresponding `tests/test_<module>.py`:
+
+| Module | Size | Notes |
+|--------|------|-------|
+| `assemble.py` | 134 lines | Tested indirectly via integration; no direct unit tests |
+| `capability.py` | 593 lines | Tested by `tests/test_recipes_integration.py` only (integration) |
+| `cli.py` | (argparse CLI) | Scan CLI surface entirely untested |
+| `report.py` | 71 lines | No test file |
+
+`capability.py` is the most significant gap — it drives live capability introspection and contains
+non-trivial parsing logic (`_sse_to_objects`, `_names_from_llm_json`, `_collect_server_names`).
+These are pure functions that could be unit-tested without podman.
+
+---
+
+### M-2 — Scan subsystem is an open decision (D2) with real dead-surface risk
+
+`src/harnessed/scan.py` (417 lines) exposes `run_image_scan_online`, `run_image_scan`,
+`run_snyk_container_scan`, and `run_source_scan`. These are called from `src/harnessed/cli.py`
+(the `harnessed-tools` binary) but NOT from `src/harnessed/launcher.py` (the main `harnessed` CLI
+entry point). The ROADMAP.md documents open decision D2: "keep `run_image_scan_online` only, or
+remove the gating scanner + `harnessed-tools` + `test_scan.py` entirely?"
+
+As of 2026-07-05, `scan.py` is live code that ships with the package, but the primary user-facing
+workflow (`harnessed launch/build`) calls scan only indirectly via the derived image's baked scan
+layer. The `harnessed-tools scan*` subcommands are the only direct consumers.
+
+**Risk:** the scan subsystem is maintained but the decision about its long-term role is deferred.
+Any refactor that touches `_TIMEOUT`, severity thresholds, or the osv-scanner JSON schema must also
+update `tests/test_scan.py`.
+
+**Action:** resolve D2, track it as a `bd` issue (`main-fut` reference in roadmap).
+
+---
+
+### M-3 — No linter or static type checker configured
+
+`pyproject.toml` has no `[tool.ruff]`, `[tool.mypy]`, or any formatter configuration. The project
+uses type hints throughout (`src/harnessed/schema.py`, `launcher.py`, etc.), but nothing enforces
+them. There is one `# noqa: E731` suppression in `src/harnessed/launcher.py:182` (lambda
+assignment) and one in test imports, implying ruff/flake8 was run manually at some point but not
+wired into CI.
+
+**Risk:** type regressions and style inconsistencies accumulate silently between contributors.
+
+---
+
+### M-4 — `pip-audit==2.10.1` pinned as an exact runtime dependency
+
+`pyproject.toml` pins `pip-audit==2.10.1` as a hard runtime dependency (not a dev-only tool). Exact
+version pins on security scanners can mask available CVE database updates — the scanner ships its
+own advisory DB snapshot. If a critical vulnerability is added post-2.10.1, installed users won't
+get it until the pin is bumped explicitly.
+
+**Risk:** `harnessed-tools scan` may report clean against a stale advisory database.
+
+---
+
+### M-5 — Two untracked catalog entries not yet committed
+
+`git status` shows the following as untracked (`??`):
+- `catalog/recipes/beads-stealth/` — a new recipe (fully authored, has Dockerfile, recipe.yaml,
+  README.md, PLAN.md)
+- `catalog/stacks/claude_review-harness/` — a new stack (has stack.yaml)
+
+These are functional and referenced in ROADMAP.md but are not committed. If the branch is lost or
+rebased, the work is lost.
+
+---
+
+### M-6 — `_macos_op_socket_mount_source` backgrounded SSH process leaks on repeated calls
+
+`src/harnessed/launcher.py:858-863` runs `podman machine ssh -f -N -T -R ...` in the background
+(`-f` flag). Each `harnessed launch` invocation on macOS will attempt this, spawning a new
+backgrounded ssh process. While `StreamLocalBindUnlink=yes` clears the stale socket on retry, the
+old ssh process is orphaned (not killed). On repeated launches in the same session, processes
+accumulate.
+
+**Risk:** Low on a typical dev workstation but worth addressing before the macOS path is verified.
+
+---
+
+## LOW
+
+### L-1 — Silent `pass` in exception handlers — four sites
+
+These are intentional cleanup paths, but each silently swallows errors that could indicate a real
+problem:
+
+- `src/harnessed/launcher.py:450` — cleanup of a temp env file on write failure: swallows `OSError`
+  from `os.unlink(tmp)`. The outer `raise` still fires, so the write failure propagates correctly —
+  only the cleanup failure is silenced. Acceptable, but the outer `except Exception:` is broader
+  than needed (could be `OSError | PermissionError`).
+- `src/harnessed/launcher.py:830` — `gpgconf --list-dirs` failure falls back to a platform-default
+  path. Reasonable defensive coding.
+- `src/harnessed/launcher.py:1497` — `secrets_env_file.unlink()` failure in finally block. The
+  outer finally is the right place; the silence here means a leaked temp file on cleanup failure
+  would not be reported.
+- `src/harnessed/capability.py:265` — teardown of a container on `_exec` failure: swallows
+  `SubprocessError | OSError`. This runs podman rm; if it fails, the container leaks but the
+  capability test result still propagates.
+
+None of these are bugs today, but they will be invisible in observability tooling.
+
+---
+
+### L-2 — `floating-recipe` test fixture Dockerfile contains a real `--branch main` clause
+
+`catalog/recipes/floating-recipe/Dockerfile:6` intentionally contains:
+```
+RUN git clone --branch main https://example.com/fake-repo.git /opt/fake
+```
+This is documented as a test fixture for `validate_pin()`. It does not trigger a real build (the
+URL is unreachable and the assembler rejects it before any build). However, a reader unfamiliar
+with the fixture purpose may be confused. The file has a header comment explaining it, but the
+comment is not in the Dockerfile's standard location (it's after a blank line, not at line 1).
+
+---
+
+### L-3 — `typer>=0.12,<1.0` version range spans a pre-1.0 API surface
+
+`pyproject.toml` allows any typer 0.x from 0.12 onward. Typer's pre-1.0 API has had breaking
+changes between minor versions (e.g. `typer.Typer` constructor parameters, `app.command` decorator
+behavior). No upper minor bound is set, so a `0.13` or `0.14` release could break CLI entry points.
+
+---
+
+### L-4 — Secrets temp file on disk between resolve and container start
+
+`src/harnessed/launcher.py:407-452` — `_resolve_launch_secrets()` writes a mode-0600 temp file
+(`tempfile.mkstemp`) containing resolved secret values. The file is unlinked in a `finally` block
+at `launcher.py:1494-1498`. On Linux, any root or same-uid process can read `/proc/<pid>/fd/<n>`
+between write and unlink. The window is small (seconds), but for secrets like API keys passed to
+containers, this is a potential local information leak on multi-tenant machines. The code is
+otherwise correct (mode-0600, finally-unlinked, prefix-named to be identifiable).
+
+This matches the documented threat model (T-05-06) and is noted in the code. Flag here for
+completeness since the risk is non-zero on shared hosts.
+
+---
+
+### L-5 — `ruamel.yaml>=0.18,<0.19` major version locked to a pre-1.0 release
+
+`pyproject.toml` locks `ruamel.yaml` to `>=0.18,<0.19`. This is a stable, widely-used library but
+is still pre-1.0. If `0.19` introduces breaking changes to the `YAML(typ="safe")` API (used in
+`schema.py:27`), upgrading requires re-pinning and retesting the entire schema parser. Low urgency
+but worth noting as the library nears 1.0.
+
+---
+
+## Reference: Open Decisions (from ROADMAP.md)
+
+These are documented open decisions, not newly discovered concerns:
+
+- **D2** — scan subsystem future: keep `run_image_scan_online` or remove `harnessed-tools scan*`
+  entirely. Tracked as `bd main-fut`.
+- **D-compose** — multi-container `compose:` service support (`catalog/stacks/` pattern) is
+  explicitly bottom priority (`bd main-9cf`).
+- **macOS agent forwarding** — `docs/todos/2026-06-30-macos-ssh-agent-forwarding.md` is the
+  canonical tracking doc for H-2 and H-3 above.

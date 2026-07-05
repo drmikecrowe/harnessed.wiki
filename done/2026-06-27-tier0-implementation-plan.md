@@ -149,8 +149,7 @@ gap if unhandled) is closed by the fallback rule.
 ---
 
 ## NOT in scope
-- Unifying the 3 post-build `podman create` passes → separate TODO
-  ([2026-06-27-unify-postbuild-podman-passes.md](2026-06-27-unify-postbuild-podman-passes.md)).
+- Unifying the 3 post-build `podman create` passes → separate item, tracked as bd `main-l71`.
 - ruff/mypy/recipe-lint CI job → considered, not scheduled (pytest likely exercises the
   validators; revisit after TIER 0).
 - Coverage fail-under gate → defer until a baseline exists.

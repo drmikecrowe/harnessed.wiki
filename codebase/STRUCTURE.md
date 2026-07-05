@@ -1,249 +1,275 @@
-# Codebase Structure
+# harnessed — Directory Structure
 
-**Analysis Date:** 2026-06-27
-
-## Directory Layout
-
-```
-harnessed/
-├── src/harnessed/          # Python application — all assembly + launch logic
-│   ├── __init__.py         # Package init + __version__
-│   ├── launcher.py         # `harnessed` CLI entry point (Typer)
-│   ├── cli.py              # `harnessed-tools` CLI entry point (argparse, build-time)
-│   ├── assemble.py         # Assembly orchestrator (emit-only pipeline)
-│   ├── emit.py             # Profile artifact writer (.mcp.json, hatago.config, Dockerfile)
-│   ├── synclinks.py        # Recipe skill/command fan-out with collision detection
-│   ├── schema.py           # Typed models + YAML parsing (Agent/Recipe/Service/Stack)
-│   ├── paths.py            # Single source of truth for host/container path resolution
-│   ├── capability.py       # Capability test: manifest oracle vs live pod introspection
-│   ├── report.py           # Rich terminal render of CapabilityReport
-│   └── scan.py             # Supply-chain scanning (osv-scanner, pip-audit, snyk)
-├── catalog/                # Contributor-authored content (source of truth)
-│   ├── agents/             # AI harness definitions
-│   │   ├── claude/         #   agent.yaml + Dockerfile reference
-│   │   └── omp/            #   agent.yaml + Dockerfile reference
-│   ├── base/               # Shared base images + supporting files
-│   │   ├── Dockerfile.harnessed-base
-│   │   ├── Dockerfile.harnessed-claude
-│   │   ├── Dockerfile.harnessed-omp
-│   │   ├── Dockerfile.harnessed-opencode
-│   │   ├── Dockerfile.harnessed-gemini
-│   │   ├── Dockerfile.harnessed-antigravity
-│   │   ├── Dockerfile.harnessed-codex
-│   │   ├── Dockerfile.hatago
-│   │   ├── egress-firewall.sh
-│   │   ├── harnessed-scan  # In-image scan script (RUN in derived Dockerfile)
-│   │   └── pnpm/           # pnpm supply-chain policy files
-│   ├── recipes/            # Composable capability bundles
-│   │   ├── floating-recipe/
-│   │   ├── greet/          #   recipe.yaml [+ skills/ commands/]
-│   │   ├── gstack/
-│   │   ├── ping/
-│   │   └── time/           #   recipe.yaml + skills/time-helper/
-│   ├── services/           # Shared sidecar definitions
-│   │   └── ping/           #   service.yaml + Dockerfile + server.py
-│   └── stacks/             # Stack manifests (agent + recipe composition)
-│       ├── claude_floating-recipe/  stack.yaml
-│       ├── claude_gstack_ping_time_greet/  stack.yaml
-│       ├── claude_time/             stack.yaml
-│       └── omp_gstack_ping_time_greet/    stack.yaml
-├── profiles/               # Generated profiles in-repo (reference copies; production: XDG_DATA_HOME)
-│   ├── tracer-time/        #   profiles/<stack>/.mcp.json, hatago.config.json, etc.
-│   ├── gstack-time/
-│   └── ...
-├── schemas/                # JSON Schema files for YAML validation
-│   ├── agent.schema.json
-│   ├── recipe.schema.json
-│   ├── service.schema.json
-│   └── stack.schema.json
-├── tests/                  # pytest suite
-│   ├── __init__.py
-│   ├── fixtures/           #   fixture catalog trees (not the main catalog)
-│   │   ├── recipes/        #   low-recipe/, npm-recipe/, svc-recipe/
-│   │   ├── services/       #   svc-test/
-│   │   └── stacks/         #   low-stack/, npm-stack/, svc-stack/
-│   ├── test_schema.py
-│   ├── test_emit.py
-│   ├── test_paths.py
-│   ├── test_scan.py
-│   ├── test_recipes_integration.py
-│   ├── test_launcher_install.py
-│   ├── test_claude_config_seed.py
-│   └── test_omp_auth_seed.py
-├── docs/                   # Documentation
-│   ├── harnessed-design.md # Full design rationale (the "why")
-│   ├── codebase/           # Codebase maps (this file)
-│   ├── guides/             # How-to guides (recipe-authoring, stacks, service-authoring, secrets, troubleshooting)
-│   ├── prompts/
-│   ├── research/
-│   └── todos/
-├── tools/                  # Developer tooling (minimal)
-│   ├── harnessed/          # (compiled/cached artifacts)
-│   └── test-fixtures/
-├── web/                    # Web content
-│   ├── src/
-│   │   ├── components/
-│   │   ├── data/
-│   │   ├── layouts/
-│   │   ├── pages/
-│   │   └── styles/
-│   └── public/
-├── systemd/                # systemd user timer units (nightly re-scan)
-├── .agents/                # Agent skills (Claude Code skill tree)
-├── pyproject.toml          # Python project config + entry points + deps
-├── pnpm-workspace.yaml     # pnpm supply-chain policy
-├── ARCHITECTURE.md         # Authoritative architecture doc (in-repo, checked in)
-├── AGENTS.md               # AI assistant instructions
-├── CLAUDE.md               # Project conventions + tech stack reference
-├── CONTRIBUTING.md         # Contributor guide
-├── README.md               # User-facing entry point
-└── schemas/                # JSON Schema (validates recipe/stack/agent/service YAML)
-```
-
-## Directory Purposes
-
-**`src/harnessed/`:**
-- Purpose: The entire Python application — all assembly and launch logic
-- Contains: 10 modules covering CLI, assembly pipeline, schema, paths, scanning, capability testing
-- Key files: `launcher.py` (user CLI), `assemble.py` + `emit.py` (assembly pipeline), `schema.py` (data models)
-
-**`catalog/`:**
-- Purpose: Everything contributors author — the source of truth for agents, recipes, services, stacks
-- Contains: YAML manifests + Dockerfiles + skills dirs + service servers
-- Key files: `catalog/base/Dockerfile.*` (shared images), `catalog/recipes/time/recipe.yaml` (reference recipe), `catalog/stacks/claude_time/stack.yaml` (minimal stack)
-
-**`catalog/base/`:**
-- Purpose: Shared base images and supporting infrastructure (egress firewall, pnpm policy, scan script)
-- Contains: All per-harness Dockerfiles, hatago Dockerfile, pnpm supply-chain config, `harnessed-scan` script
-- Key files: `Dockerfile.harnessed-base`, `Dockerfile.hatago`, `egress-firewall.sh`, `harnessed-scan`
-
-**`schemas/`:**
-- Purpose: JSON Schema validation for all YAML manifests (used by editor tooling; `# yaml-language-server: $schema=` comments in YAMLs)
-- Contains: Four schemas — `agent.schema.json`, `recipe.schema.json`, `service.schema.json`, `stack.schema.json`
-- Generated: No — hand-maintained
-
-**`tests/fixtures/`:**
-- Purpose: Minimal synthetic catalog trees for unit/integration tests (NOT the main catalog)
-- Contains: `low-recipe/`, `npm-recipe/`, `svc-recipe/` + matching stacks and services
-- Key convention: Test fixtures use minimal valid manifests to cover specific schema/behavior cases
-
-**`profiles/`:**
-- Purpose: In-repo reference copies of generated profiles (for review/diff); production profiles go to `$XDG_DATA_HOME/harnessed/profiles/<stack>/`
-- Generated: Yes — by `harnessed build`
-- Committed: Yes (as reference; `.gitignore` may exclude some)
-
-**`.agents/`:**
-- Purpose: Claude Code agent skills available in this workspace
-- Contains: skill subdirectories (e.g., `diagnose`, `tdd`, `review`, etc.)
-
-## Key File Locations
-
-**Entry Points:**
-- `src/harnessed/launcher.py`: `harnessed` CLI (Typer `app` + `main()`)
-- `src/harnessed/cli.py`: `harnessed-tools` CLI (argparse `main()`)
-
-**Configuration:**
-- `pyproject.toml`: Python project, deps, entry points
-- `pnpm-workspace.yaml`: pnpm supply-chain policy (`minimumReleaseAge`, `onlyBuiltDependencies`)
-- `catalog/base/pnpm/`: Per-tree pnpm policy applied to all recipe pnpm trees
-
-**Core Logic:**
-- `src/harnessed/assemble.py`: Assembly orchestrator (the main pipeline)
-- `src/harnessed/emit.py`: All profile artifact writes (deterministic, pure function)
-- `src/harnessed/schema.py`: All YAML parsing and typed models
-- `src/harnessed/paths.py`: All path computation (single source of truth)
-
-**Testing:**
-- `tests/`: Pytest suite (unit tests + podman-gated integration tests)
-- `tests/fixtures/`: Synthetic catalog trees for isolated unit tests
-
-**Documentation:**
-- `ARCHITECTURE.md`: Architecture overview (checked in, authoritative)
-- `docs/harnessed-design.md`: Full design rationale
-- `docs/guides/`: How-to guides (recipe-authoring.md, stacks.md, service-authoring.md, secrets.md, troubleshooting.md)
-
-## Naming Conventions
-
-**Files:**
-- Python modules: `snake_case.py` (e.g., `synclinks.py`, `assemble.py`)
-- Dockerfiles: `Dockerfile.harnessed-<harness>` (base images), `Dockerfile.harnessed-<stack>` (generated derived images)
-- YAML schemas: `<kind>.schema.json` (e.g., `recipe.schema.json`)
-- Test files: `test_<module_or_concern>.py`
-
-**Directories:**
-- Catalog items: `<name>/` (lowercase, hyphens allowed within, e.g., `time-helper/`, `gstack/`)
-- Stacks: `<agent>_<recipe>[_<recipe>...]` (underscores between fields, hyphens allowed within names)
-- Profiles: `<stack-name>/` mirroring the stack naming
-
-**Python identifiers:**
-- Classes: `PascalCase` (e.g., `McpServer`, `CapabilityReport`, `LinkSyncer`)
-- Functions: `snake_case`; private helpers prefixed with `_` (e.g., `_merge_servers`, `_run_assemble`)
-- Constants: `UPPER_SNAKE` (e.g., `HATAGO_PORT`, `HATAGO_ENDPOINT`, `CONTAINER_HOME`)
-- Exceptions: `PascalCase` ending in `Error` (e.g., `SchemaError`, `CollisionError`, `ScanError`)
-
-**YAML manifests:**
-- `name:` field: lowercase, hyphens (e.g., `name: time`, `name: ping`)
-- `harness:` field: one of `claude|omp|opencode|gemini|antigravity|codex`
-
-## Where to Add New Code
-
-**New Recipe:**
-- Manifest: `catalog/recipes/<name>/recipe.yaml` (use `# yaml-language-server: $schema=../../../schemas/recipe.schema.json`)
-- Skills: `catalog/recipes/<name>/skills/<skill-name>/` (SKILL.md + content)
-- Commands: `catalog/recipes/<name>/commands/<cmd-name>/`
-- Dockerfile (optional): `catalog/recipes/<name>/Dockerfile` (body only — no FROM, no bare ARG HARNESS)
-- Integration test: add a fixture under `tests/fixtures/recipes/<name>/` and test in `tests/test_recipes_integration.py`
-
-**New Agent:**
-- Manifest: `catalog/agents/<name>/agent.yaml`
-- Base Dockerfile: `catalog/base/Dockerfile.harnessed-<name>`
-- Launcher hook: add entry to `_HARNESS_ATTACH_CMD` dict in `src/harnessed/launcher.py`
-- Schema constant: add to `HARNESS_CONFIG_DIR` dict in `src/harnessed/schema.py`
-
-**New Service (sidecar):**
-- Manifest: `catalog/services/<name>/service.yaml`
-- Dockerfile: `catalog/services/<name>/Dockerfile`
-- Server: `catalog/services/<name>/server.py` (or equivalent)
-- Schema: `schemas/service.schema.json` already covers the format
-
-**New Stack:**
-- Manifest: `catalog/stacks/<agent>_<recipe>[_<recipe>...]/stack.yaml`
-- No code changes needed if using existing agents and recipes
-
-**New Feature in Assembly Pipeline:**
-- Emit logic: add to `src/harnessed/emit.py` (write a new artifact)
-- Model field: add to the relevant dataclass in `src/harnessed/schema.py`
-- Orchestration: wire in `src/harnessed/assemble.py`
-
-**New CLI Command:**
-- User-facing interactive: add `@app.command()` in `src/harnessed/launcher.py`
-- Build-time/CI: add subparser + handler in `src/harnessed/cli.py`
-
-**Utility / Shared Path Logic:**
-- Host/container paths: `src/harnessed/paths.py` only — never compute paths ad-hoc in callers
-
-**Tests:**
-- Unit tests: `tests/test_<module>.py` with fixtures from `tests/fixtures/`
-- Podman-gated integration: mark with `pytest.mark.podman` (guarded by `HARNESSED_PODMAN=1`)
-
-## Special Directories
-
-**`profiles/` (in-repo):**
-- Purpose: Reference copies of assembled profiles for review; CI may check these
-- Generated: Yes — by `harnessed build`
-- Committed: Yes (reference); production profiles land in `$XDG_DATA_HOME/harnessed/profiles/`
-- Note: Never hand-edit — always regenerate with `harnessed build <stack>`
-
-**`docs/codebase/`:**
-- Purpose: Generated codebase maps (this file and its siblings)
-- Generated: Yes — by the `/map-codebase` workflow
-- Committed: Yes
-
-**`tools/`:**
-- Purpose: Developer tooling support files
-- Generated: Partially (compiled artifacts in `tools/harnessed/__pycache__`)
-- Committed: Yes (source); caches in `.gitignore`
+Generated codebase map. The authoritative vocabulary (agent/recipe/service/stack/catalog) is in
+`ARCHITECTURE.md` at the repo root; the data-flow and key abstractions are in
+`docs/codebase/ARCHITECTURE.md`. This document covers **where things live**, **naming conventions**,
+and **where to add new code**.
 
 ---
 
-*Structure analysis: 2026-06-27*
+## Top-level layout
+
+```
+harnessed/
+├── src/harnessed/          # Python application — CLI + assembly + launch logic
+├── catalog/                # Authored content: agents, recipes, services, stacks
+├── tests/                  # pytest (unit + podman-gated integration)
+├── schemas/                # JSON Schema files for catalog YAML validation
+├── docs/                   # GitHub wiki clone (git -C docs pull to update)
+│   ├── codebase/           # Generated codebase maps (regenerate with /map-codebase)
+│   └── guides/             # Recipe/service authoring guides
+├── pyproject.toml          # Python project: name=harnessed, entry points, deps
+├── mise.toml               # Runtime version pinning (Python, Node)
+├── ARCHITECTURE.md         # Vocabulary + build model — read first
+├── CONTRIBUTING.md         # Dev setup + how to add catalog entries
+├── AGENTS.md               # Operational notes for AI assistants
+└── CLAUDE.md               # Project instructions for AI assistants
+```
+
+---
+
+## Python source: `src/harnessed/`
+
+```
+src/harnessed/
+├── __init__.py
+├── launcher.py         # `harnessed` CLI — Typer app; build/launch/init/test commands
+├── cli.py              # `harnessed-tools` CLI — argparse; assemble/scan/persist commands
+├── assemble.py         # Assembly orchestrator — reads catalog, calls emit
+├── emit.py             # File emitter — writes profile artifacts (EMIT ONLY, no podman)
+├── schema.py           # Typed dataclasses + catalog YAML loaders + validation
+├── paths.py            # Single source of truth for all path computation
+├── synclinks.py        # Skills/commands fan-out with collision detection
+├── persist.py          # Global persist allowlist + hard-deny guard
+├── persist_gc.py       # Persist directory lifecycle (list + prune)
+├── capability.py       # Capability test runner — launches headless, probes instance
+├── report.py           # Capability test reporter — Rich table or JSON output
+└── scan.py             # Supply-chain scan runners (osv-scanner, pip-audit, snyk)
+```
+
+**Entry points** (declared in `pyproject.toml`):
+- `harnessed` → `harnessed.launcher:main` (Typer app)
+- `harnessed-tools` → `harnessed.cli:main` (argparse)
+
+**Import graph** (top-down, no cycles):
+
+```
+launcher.py
+  └─ assemble.py ─── emit.py ─── paths.py
+  │                 └─ schema.py
+  │
+  └─ schema.py ────── paths.py
+  └─ paths.py
+  └─ persist.py ───── paths.py, schema.py
+  └─ synclinks.py ─── schema.py
+
+cli.py
+  └─ assemble.py (same subgraph as above)
+  └─ capability.py ── schema.py, paths.py
+  └─ report.py
+  └─ scan.py
+  └─ persist_gc.py ── paths.py
+```
+
+---
+
+## Catalog: `catalog/`
+
+```
+catalog/
+├── agents/
+│   ├── claude/
+│   │   ├── agent.yaml          # harness, image, dockerfile
+│   │   └── (Dockerfile lives at catalog/base/Dockerfile.harnessed-claude)
+│   └── omp/
+│       └── agent.yaml
+├── base/
+│   ├── Dockerfile.harnessed-base       # shared base: node, mise, uvx, hatago, scanner
+│   ├── Dockerfile.harnessed-claude     # claude CLI installer (FROM harnessed-base)
+│   ├── Dockerfile.harnessed-omp        # omp installer (FROM harnessed-base)
+│   ├── Dockerfile.harnessed-opencode   # opencode installer
+│   ├── Dockerfile.harnessed-gemini     # gemini CLI installer
+│   ├── Dockerfile.harnessed-antigravity
+│   ├── Dockerfile.harnessed-codex
+│   ├── egress-firewall.sh              # mounted into containers at launch
+│   └── harnessed-scan                  # in-image supply-chain scan script
+├── recipes/
+│   └── <name>/
+│       ├── recipe.yaml         # required
+│       ├── Dockerfile          # optional — no FROM, no ARG HARNESS
+│       ├── skills/
+│       │   └── <skill-name>/   # leaf dir fanned into .claude/skills/
+│       ├── commands/
+│       │   └── <cmd-name>/     # leaf dir fanned into .claude/commands/
+│       └── rules/
+│           └── <rule-name>/    # leaf dir fanned into .claude/rules/
+├── recipes.local -> ~/.config/harnessed/catalog/recipes  (symlink, created by `harnessed init`)
+├── services/
+│   └── <name>/
+│       ├── service.yaml        # port, image, run command
+│       └── Dockerfile
+├── services.local -> ~/.config/harnessed/catalog/services
+├── stacks/
+│   └── <agent>_<recipe>[_<recipe>…]/
+│       └── stack.yaml          # harness, recipes[], services[]
+├── stacks.local -> ~/.config/harnessed/catalog/stacks
+├── agents.local -> ~/.config/harnessed/catalog/agents
+└── (agents.local, recipes.local, etc. symlinks created by `harnessed init`)
+```
+
+### Naming conventions
+
+| Entity | Convention | Example |
+|---|---|---|
+| Stack | `<agent>_<recipe>[_<recipe>…]` — underscores between fields, hyphens within a name | `claude_gstack_ping_time` |
+| Recipe | single kebab-case name | `codebase-memory-mcp` |
+| Agent | single lowercase name matching the harness | `claude`, `omp` |
+| Service | single kebab-case name | `ping-service` |
+| Skill dir | leaf dir name under `skills/` | `time-helper` |
+| Command dir | leaf dir name under `commands/` | `bd-cmd` |
+| Derived image | `harnessed-<stack>:latest` | `harnessed-claude-gstack-ping:latest` |
+| Instance name | `harnessed-<stack>-<sha1[:8]>` | `harnessed-claude-gstack-ping-ab12cd34` |
+
+---
+
+## Schemas: `schemas/`
+
+```
+schemas/
+├── recipe.schema.json   # JSON Schema for recipe.yaml
+├── stack.schema.json    # JSON Schema for stack.yaml
+└── agent.schema.json    # JSON Schema for agent.yaml
+```
+
+YAML files in the catalog reference these via the yaml-language-server directive:
+```yaml
+# yaml-language-server: $schema=../../../schemas/recipe.schema.json
+```
+
+---
+
+## Tests: `tests/`
+
+```
+tests/
+├── fixtures/                       # fixture catalog trees (minimal stacks/recipes for unit tests)
+├── __init__.py
+├── test_schema.py                  # recipe/stack YAML parsing and validation
+├── test_emit.py                    # artifact emission (mcp.json, hatago.config, settings.json, Dockerfile)
+├── test_paths.py                   # path resolution (profile dirs, persist dirs, instance names)
+├── test_synclinks.py               # skill/command fan-out and collision detection
+├── test_persist_mounts.py          # persist bind-mount construction
+├── test_persist_allowlist.py       # global persist hard-deny + allowlist guard
+├── test_persist_gc.py              # persist list/prune lifecycle
+├── test_launcher_install.py        # launcher image-build helpers
+├── test_launcher_init.py           # one-time init container dispatch
+├── test_launch_secrets.py          # varlock secret resolution
+├── test_claude_config_seed.py      # per-instance .claude.json stub
+├── test_omp_auth_seed.py           # omp agent mount
+├── test_service_refs.py            # service-reference URL resolution
+├── test_scan.py                    # supply-chain scan runners
+├── test_ensure_docs_wiki_clone.py  # docs/ wiki bootstrap
+├── test_ensure_local_catalog_links.py  # catalog symlink setup
+├── test_catalog_json_schemas.py    # every catalog YAML validates against its JSON Schema
+└── test_recipes_integration.py     # LIVE: builds each stack; asserts declared capabilities in container
+                                    # Gated: HARNESSED_PODMAN=1 uv run pytest tests/test_recipes_integration.py
+```
+
+**Run tests:**
+```bash
+uv run pytest -q                                     # fast unit tests — no containers
+HARNESSED_PODMAN=1 uv run pytest tests/test_recipes_integration.py  # live integration
+```
+
+---
+
+## Generated profile: `$XDG_DATA_HOME/harnessed/profiles/<stack>/`
+
+Profiles are **not in the repo** — they are written to `~/.local/share/harnessed/profiles/<stack>/`.
+Overridable via `$XDG_DATA_HOME`. Structure after a successful build:
+
+```
+profiles/<stack>/
+├── .mcp.json                       # single hatago entry (claude --mcp-config points here)
+├── hatago.config.json              # full MCP server list for the hatago hub
+├── settings.json                   # merged settings: installer-baked + harnessed's required grants
+├── Dockerfile.harnessed-<stack>    # generated derived Dockerfile (for inspection/debugging)
+├── scan-report.json                # supply-chain scan result (surface from the built image)
+└── .claude/
+    ├── skills/
+    │   └── <skill-name>/           # fanned from recipe dirs + extracted from image layers
+    ├── commands/
+    │   └── <cmd-name>/
+    ├── rules/
+    │   └── <rule-name>/
+    ├── agents/, hooks/             # extracted from image if baked
+    └── (settings.json is at profile root, not here)
+```
+
+---
+
+## Persist storage: `$XDG_DATA_HOME/harnessed/persist/`
+
+Per-recipe, per-project dirs for recipe state that must outlive container restarts:
+
+```
+persist/
+└── <recipe-name>/
+    └── <project-hash-8hex>/
+        └── <entry-name>/         # bind-mounted rw into the container at $HOME/<name>
+```
+
+The project hash is `sha1(project_path)[:8]` for `scope: workspace`, or
+`sha1(git_common_dir)[:8]` for `scope: project`. Managed by `persist_gc.py`.
+
+---
+
+## User overlay catalog: `~/.config/harnessed/catalog/`
+
+```
+~/.config/harnessed/catalog/
+├── agents/       # user-private agents (override repo agents by name)
+├── recipes/      # user-private recipes
+├── services/     # user-private services
+└── stacks/       # user-private stacks
+```
+
+The `.local` symlinks under `catalog/` (e.g. `catalog/recipes.local`) point here, so a repo
+checkout can reference user-overlay entries directly when developing locally.
+
+---
+
+## Where to add new code
+
+| Task | Location |
+|---|---|
+| New recipe | `catalog/recipes/<name>/recipe.yaml` (+ optional `Dockerfile`, `skills/`, `commands/`, `rules/`) |
+| New agent harness | `catalog/agents/<name>/agent.yaml` + `catalog/base/Dockerfile.harnessed-<name>` + entry in `launcher._HARNESS_ATTACH_CMD` |
+| New service | `catalog/services/<name>/service.yaml` + `Dockerfile` |
+| New stack (compose recipes) | `catalog/stacks/<agent>_<recipe>[…]/stack.yaml` |
+| New assembler-level validation | `schema.py` (parse) + `assemble.py` (gate) |
+| New emitted artifact | `emit.py` function + call site in `assemble.py` |
+| New launcher command | `launcher.py` Typer `@app.command()` |
+| New harnessed-tools subcommand | `cli.py` argparse subparser + `_run_*` handler |
+| New path computation | `paths.py` (NEVER compute paths in launcher.py directly) |
+| New persist logic | `persist.py` (security gate) or `persist_gc.py` (lifecycle) |
+| New capability probe | `capability.py` + `schema.expected_capabilities` |
+| New supply-chain scan | `scan.py` |
+| Tests | `tests/test_<module>.py` mirroring the module name |
+
+---
+
+## Key constraints to preserve
+
+- **EMIT ONLY** in `assemble.py` and `emit.py` — no subprocess, no podman calls.
+- **`paths.py` is the single source** for all path computations — never derive profile dirs or
+  instance names inline in `launcher.py`.
+- **No `harnesses:` field** in recipe YAML — recipes are harness-independent; per-harness behavior
+  belongs inside the recipe's Dockerfile via `ARG HARNESS` / `${HARNESS}`.
+- **Pin every download** in recipe Dockerfiles — `validate_pin` rejects `:latest`, `@latest`,
+  `--branch main/master` at assemble time.
+- **pnpm, not npm/npx** — `validate_no_raw_npm` enforces this at assemble time.
+- **Streamable-HTTP MCP only** — SSE is deprecated; `type: http` in `.mcp.json`.
+- **User overlay wins** — `paths.find_in_catalog` searches user catalog before repo catalog.
+- **Credentials never baked** — secrets arrive at launch via varlock env-file or ro credential
+  mounts; never `--build-arg`/`ENV` in Dockerfiles.

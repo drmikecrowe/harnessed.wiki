@@ -11,7 +11,16 @@
 > **What's still valuable:** the classification matrix, per-package install commands / data models,
 > the Architecture Gaps, and the Considerations. The gaps were re-audited against the live code on
 > 2026-06-27 — the confirmed ones (settings.json merge, persistent data folders, multi-container
-> services) are tracked in [ROADMAP.md](ROADMAP.md); the rest closed as not-gaps.
+> services) are tracked in [ROADMAP.md](../ROADMAP.md); the rest closed as not-gaps.
+>
+> **Status (2026-07-05):** this is reference material now, not a to-do list — its remaining open
+> item (GAP 7) is tracked as a bd issue (`main-9cf`), same as everything else formerly living under
+> `docs/todos/` (now retired — that whole directory was migrated to `bd` issues and this session
+> archived what was resolved). GAP 2 (hooks registration) and GAP 4 (pin validation for release
+> URLs) are both confirmed resolved in the code, marked inline below. Moved here from `docs/todos/`
+> because several of the analyzed packages (agentmemory, hyperpowers, gbrain, hindsight) don't have
+> recipes yet — this classification matrix is exactly what a future recipe-authoring session would
+> want, and it's reference material, not an open task.
 
 > **Purpose:** validate the recipe architecture (`.planning/RECIPE-ARCHITECTURE-MILESTONE.md`)
 > against real packages. Each package is classified by recipe type, data model, and the specific
@@ -495,7 +504,7 @@ running" and the stack composition ensures it.
 stack's `services: [agentmemory]` list ensures the service starts. This works today — the gap is
 just that no recipe has used it yet. **No architecture change needed, just a new recipe pattern.**
 
-### GAP 2: Hooks registration ⚠️ (real gap)
+### GAP 2: Hooks registration ✅ RESOLVED — see ROADMAP.md
 
 **Packages:** agentmemory (12 hooks), context-mode (6 hooks), hyperpowers (hooks), tokensave (git hooks)
 
@@ -545,7 +554,7 @@ path. If configured to `~/.gbrain/`, it needs a mount. If configured to the proj
 fine. The recipe Dockerfile or an env var can set the path. The data-driven mount manifest (§4c
 of the milestone) can declare a tool-specific data mount if needed.
 
-### GAP 4: Binary downloads (not package managers)
+### GAP 4: Binary downloads (not package managers) ✅ RESOLVED — confirmed working
 
 **Packages:** codebase-memory-mcp (GitHub release binary)
 
@@ -556,6 +565,10 @@ release URLs, not just `git clone --branch <tag>`.
 **Resolution:** Extend pin validation (ASM-02) to recognize GitHub release URL patterns
 (`releases/download/v<X.Y.Z>/...`) as pinned. A floating `releases/latest` URL is rejected.
 **Minor extension to ASM-02, not a new architecture concept.**
+
+**Confirmed resolved (2026-07-05):** `codebase-memory-mcp` already uses a `releases/download/v...`
+URL and passes `test_all_catalog_recipes_pass_strict` — the pin gate only rejects *floating* refs,
+and a versioned release URL was never floating, so no code change was actually needed here.
 
 ### GAP 5: The service-recipe boundary
 
@@ -590,7 +603,7 @@ session-start mechanism installs them into the project's `.git/hooks/`.
 The hooks registration (GAP 2) could subsume this: a `SessionStart` hook that symlinks the
 image-baked git hooks into the project.
 
-### GAP 7: Multi-container service stacks ⚠️ (real gap)
+### GAP 7: Multi-container service stacks ⚠️ (real gap — tracked as bd `main-9cf`)
 
 **Packages:** hindsight (AlloyDB + init + app), potentially gbrain at scale (Postgres + app)
 
@@ -773,10 +786,10 @@ pattern as the state-dir creation today).
 
 | Gap | Packages | What's needed |
 |---|---|---|
-| **Hooks registration** (GAP 2) | agentmemory, context-mode, hyperpowers | `hooks:` field in recipe.yaml → merged into `settings.json` by assembler. Hook scripts image-baked. |
-| **Multi-container service stacks** (GAP 7) | hindsight, gbrain (at scale) | Service model extends to compose-file-backed services (multi-container, dependencies, init steps, secrets). The user's working `~/.config/hindsight/docker-compose.yml` is the reference topology. |
-| **Pin validation for release URLs** (GAP 4) | codebase-memory-mcp | ASM-02 extension: recognize `releases/download/v<X.Y.Z>/` as pinned |
-| **Git hooks at runtime** (GAP 6) | tokensave | SessionStart hook or runtime setup step (subsumed by GAP 2) |
+| **Hooks registration** (GAP 2) ✅ RESOLVED | agentmemory, context-mode, hyperpowers | `hooks:` field in recipe.yaml → merged into `settings.json` by assembler. Hook scripts image-baked. |
+| **Multi-container service stacks** (GAP 7) — tracked as bd `main-9cf` | hindsight, gbrain (at scale) | Service model extends to compose-file-backed services (multi-container, dependencies, init steps, secrets). The user's working `~/.config/hindsight/docker-compose.yml` is the reference topology. |
+| **Pin validation for release URLs** (GAP 4) ✅ RESOLVED | codebase-memory-mcp | ASM-02 extension: recognize `releases/download/v<X.Y.Z>/` as pinned |
+| **Git hooks at runtime** (GAP 6) ✅ RESOLVED (subsumed by GAP 2) | tokensave | SessionStart hook or runtime setup step (subsumed by GAP 2) |
 
 ---
 

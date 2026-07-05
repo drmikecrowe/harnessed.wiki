@@ -25,9 +25,9 @@
 - [Concerns](codebase/CONCERNS.md)
 
 **Planning & Roadmap**
-- [ROADMAP](todos/ROADMAP.md)
-- todos/ (dated task write-ups, browse in-repo)
+- [ROADMAP](ROADMAP.md)
 - done/ (closed-out planning docs, browse in-repo)
+- open work: `bd ready` / `bd list --status=open` (this project's issue tracker, not a doc)
 
 **Research & Prompts**
 - research/ (home-folder requirements per harness, browse in-repo)
