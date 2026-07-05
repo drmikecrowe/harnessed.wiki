@@ -58,11 +58,12 @@ the gate before moving on.
   yours. Leave them staged/described, don't push.
 - `web/` (in `main`) is a real Astro site — a harness-comparison marketing page. This is the "user
   website" Phase 4 feeds into — don't invent a separate doc site.
-- Several recipes exist only as unmerged branches and have never been build/test-verified
-  end-to-end. "Exists in a branch" does not mean "works" — Phase 1 checks this explicitly. Note
-  that some of the very tools you're using this session (`rtk`, `caveman`, `codebase-memory-mcp`,
-  `beads`) are themselves recipes under review — "it worked for me just now" is not the build +
-  capability-test verification Phase 1 demands; verify them the same as any other.
+- Several recipes exist only as unmerged `feat/recipe-*` branches and have never been
+  build/test-verified end-to-end. "Exists in a branch" does not mean "works" — Phase 1 checks this
+  explicitly. The recipes this stack itself runs on (`beads`, `caveman`, `rtk`,
+  `codebase-memory-mcp`) are now **merged to main** — verify them as shipped, not as branches — but
+  "it worked for me just now" is still not the build + capability-test verification Phase 1 demands;
+  verify them the same as any other.
 
 ## Phase 1 — Inventory every branch before touching anything
 
