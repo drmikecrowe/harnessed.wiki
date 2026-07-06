@@ -5,8 +5,21 @@ do, flags where two recipes solve the *same* problem (so you don't stack redunda
 tools into one profile), and suggests starting combinations. For the stack manifest schema and
 build/run lifecycle, see the [stacks guide](stacks.md).
 
-Several of these recipes are unmerged feature branches as of 2026-07 — check `catalog/recipes/`
-on `main` vs. your local `recipe-*` worktrees for what's actually landed before building a stack.
+## Availability (as of 2026-07-05)
+
+Not everything below is landed. Before building a stack, know what's actually buildable:
+
+- **On `main` (buildable today):** `agent-carnet`, `beads`, `beads-stealth`, `caveman`,
+  `codebase-memory-mcp`, `context-mode`, `floating-recipe`, `greet`, `gstack`,
+  `mikes-universal-setup`, `openbrain-example`, `ping`, `repowise`, `rtk`, `serena`, `time`.
+  `beads-stealth` is a sibling of `beads` — the same `bd` task tracker in fully invisible mode
+  (zero git footprint); `conflicts: [beads]`, so pick one.
+- **Unmerged feature branches (NOT build/capability-verified):** `agentmemory`, `gbrain`,
+  `headroom`, `hindsight`, `hyperpowers`, `solidspec`, `superpowers`, `tokensave`. "Exists in a
+  branch" ≠ "works" — treat these as in-development.
+- **Capability-confirmed live** (dogfooded in the `claude_review-harness` stack): `beads`,
+  `caveman`, `rtk`, `codebase-memory-mcp`, `mikes-universal-setup`. Caveat: `beads` needs
+  server-mode Dolt for its dependency graph (see `ROADMAP.md`).
 
 ## Code intelligence — pick one pairing, not all three
 
@@ -67,7 +80,7 @@ actually willing to operate; don't run more than one.
 |---|---|
 | `gstack` | Garry Tan's ~50-skill suite — browser automation, design, PDF, **and** the planning/review workflow skills (`plan-ceo-review`, `office-hours`, `qa`, `review`) referenced throughout this repo's own ROADMAP process |
 | `hyperpowers` | 22 skills / 10 commands / 5 subagents — brainstorming → planning → TDD → review → verification, with its **own** flat-markdown task tracker at `plans/active/<slug>/{plan,context,tasks}.md` (explicitly local-only, deleted on completion) |
-| `superpower` *(rename pending — see below)* | 14-skill composable methodology suite (TDD, systematic debugging, brainstorming, planning, subagent-driven dev, code review, git worktrees) |
+| `superpowers` *(see naming note below)* | 14-skill composable methodology suite (TDD, systematic debugging, brainstorming, planning, subagent-driven dev, code review, git worktrees) |
 | `solidspec` | Spec-driven CLI methodology: spec → plan → tasks → implement → ship |
 
 **`hyperpowers` ships its own task-tracking — it does not use or install `beads`.** They're two
@@ -77,9 +90,10 @@ Running `hyperpowers` (or any methodology suite with its own task-doc convention
 methodology suite's own tracker, or `beads`, not both, unless you've deliberately decided the
 agent should use one for X and the other for Y.
 
-**Naming:** the recipe currently named `Superpowers` (capitalized) is inconsistent with every
-other recipe's lowercase-kebab convention — planned rename to `superpower`. Not yet done as of
-2026-07-02; update this table once it lands.
+**Naming:** the recipe is now `superpowers` (lowercase, plural) on the `feat/recipe-Superpowers`
+branch — the rename off the original capitalized `Superpowers` landed there (commit
+`rename(recipe): superpower -> superpowers`), but the branch itself is still unmerged (see
+Availability above).
 
 ## harnessed self-test / example stacks
 
@@ -108,13 +122,13 @@ recipes: [context-mode, codebase-memory-mcp, serena, agent-carnet, beads, rtk]
 name: claude_dev-methodology
 harness: claude
 recipes: [context-mode, codebase-memory-mcp, serena, agent-carnet, beads, rtk, gstack]
-# — or swap `gstack` for `hyperpowers` / `superpower` / `solidspec`; drop `beads` if the
-#   methodology suite you pick ships its own task tracker.
+# — or (once merged to main) swap `gstack` for the planned `hyperpowers` / `superpowers` /
+#   `solidspec`; drop `beads` if the methodology suite you pick ships its own task tracker.
 
 # Heavier compression focus
 name: claude_dev-compressed
 harness: claude
-recipes: [context-mode, codebase-memory-mcp, serena, caveman, rtk, headroom]
+recipes: [context-mode, codebase-memory-mcp, serena, caveman, rtk]
 ```
 
 ## See also

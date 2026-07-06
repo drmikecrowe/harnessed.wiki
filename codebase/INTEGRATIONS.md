@@ -103,6 +103,13 @@ omp stores auth + sessions in `~/.omp/agent`; the launcher bind-mounts that host
 (not isolated) — this is intentional, not a bug (see `docs/harnessed-design.md §4c`). The
 `@drmikecrowe/omp-claude-hooks-bridge` plugin adapts Claude skills/commands/hooks for omp at runtime.
 
+### Planned / unmerged harnesses (bd main-9sv)
+
+> **Not launchable on main today.** Only `claude` and `omp` have a `catalog/agents/<name>/agent.yaml`
+> and can be selected as a stack harness. The harnesses below (`gemini`, `codex`, `opencode`,
+> `antigravity`) ship only a base Dockerfile — no `agent.yaml` — so they are unmerged/unverified. The
+> wiring documented here is the intended design, not shipped behavior.
+
 ### Gemini CLI (`harnessed-gemini`)
 
 `catalog/base/Dockerfile.harnessed-gemini` — installed via mise:
@@ -164,6 +171,10 @@ Recipes declare MCP servers in their `recipe.yaml`; the assembler merges them in
 **network-native** (referenced via `service:` and resolved to `host.containers.internal:<port>/mcp`).
 
 ### serena — LSP-backed semantic code intelligence
+
+> **Present on main, but NOT capability-verified.** The five capability-verified recipes are `beads`,
+> `caveman`, `rtk`, `codebase-memory-mcp`, and `mikes-universal-setup`. serena is documented here but
+> has not passed the capability oracle.
 
 `catalog/recipes/serena/Dockerfile` — installed via uv:
 

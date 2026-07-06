@@ -1,135 +1,220 @@
 # harnessed — ROADMAP
 
-**Current as of 2026-07-05.** Verified against code (not just prior planning docs) — the
-2026-06-29 "locked next slice" below has **shipped in full**, and so has the secrets flow (§B/§C)
-and persist-GC (both confirmed merged to `main`, see TIER 2/TIER 3 below). Remaining tracked work
-now lives as `bd` issues — `docs/todos/` (this doc's old home) has been retired in favor of `bd`
-per-project task tracking; fully-resolved/superseded planning docs moved to `done/`, and the two
-still-valuable reference docs moved to `research/`. See the pointers inline below instead of
-duplicating descriptions in both places.
+**Current as of 2026-07-05.** Reconciled against the code, the `docs/codebase/*.md` structural
+maps, the `codebase-memory-mcp` graph, and the live `bd` issue graph (ultra-detailed design review,
+Phases 1–3).
+
+**`bd` is the source of truth for tracked work.** This document renders the open `bd` graph plus
+decision history — it does **not** restate issue detail (that drifts). For any item below, run
+`bd show <id>`. Do **not** re-create `docs/todos/` (retired 2026-07-05); new work goes straight to
+`bd`.
 
 ---
 
-## Strategy (set by CEO review, 2026-06-27 — still holds)
+## Strategy (set by CEO review 2026-06-27 — still holds)
 
 **Capability-first / dogfood.** The goal is *not* outside adoption yet (no PyPI / install-script /
-remote needed for now). The loop is **author recipe → compose stack → `harnessed test`**. Everything
-below is ranked by *"does this serve that loop,"* not by feature glamour. Multi-container services
-(hindsight) are explicitly the bottom priority.
+remote needed now — that's why `main-qbi` sits low). The loop is **author recipe → compose stack →
+`harnessed test`**. Everything is ranked by *"does this serve that loop."* Multi-container services
+(`main-9cf`) are explicitly the bottom priority.
 
-## Status snapshot
+## Status snapshot (verified against `catalog/` + cbm, 2026-07-05)
 
-- **Recipes that exist:** `greet`, `gstack`, `ping`, `time`, `floating-recipe`, `openbrain-example`
-  (url-based remote-MCP template), **`context-mode`** (persist-backed, project-scoped — the T3 spike).
-- **`persist:` is live** — `context-mode` is the first recipe declaring it; `settings.json`
-  post-build merge and the persist allowlist/ownership-guard machinery are both exercised.
+- **16 recipes on `main`:** `agent-carnet`, `beads`, `beads-stealth`, `caveman`,
+  `codebase-memory-mcp`, `context-mode`, `floating-recipe`, `greet`, `gstack`,
+  `mikes-universal-setup`, `openbrain-example`, `ping`, `repowise`, `rtk`, `serena`, `time`.
+- **2 agents:** `claude` (canonical), `omp`. **1 service:** `ping` (single-container `service:`
+  reference). **13 stacks** under `catalog/stacks/`.
+- **Capability-confirmed live this session** (the `claude_review-harness` dogfood stack):
+  `beads`, `caveman`, `rtk`, `codebase-memory-mcp`, `mikes-universal-setup` all work. **Caveat:**
+  `beads` as-shipped (embedded Dolt) cannot do dependency edges / `close` / `stats` / `sql` /
+  `doctor` — it only works in server mode (see `main-8oz`).
+- **`persist:` is live** (typed-array schema as of #18); `context-mode` exercises it.
+- **Not yet verified:** the 9 unmerged `feat/recipe-*` / `feat/agent-*` branches (Phase 1) have
+  **never been build + capability-tested** — "exists in a branch" ≠ "works."
 
-## Done — the 2026-06-29 "locked next slice" (verified in code 2026-07-02)
+## Shipped (verified in code, not just planned)
 
-All of the following are confirmed present on `main`, not just planned:
-
-- ✅ **T1 · schema `--strict`** — `schema.py:340` `KNOWN_RECIPE_FIELDS` allowlist (typed ∪ D-14
-  forward fields), Levenshtein "did you mean" hint, `schemas/recipe.schema.json` has
-  `additionalProperties: false` at the top level.
-- ✅ **T4a · `persist:` schema + project scope** — `Recipe.persist` / `_parse_persist` in `schema.py`;
-  explicit `{project, global}` key shape as spec'd in §A.
-- ✅ **T4b · global allowlist** — `src/harnessed/persist.py`: hard-deny set (`~/.ssh`, `~/.aws`,
-  `~/.gnupg`, `~/.config/harnessed`, bare `$HOME`) plus the user-owned default-deny allowlist
-  (`paths.persist_allowlist_path()`), both enforced independently of each other.
-- ✅ **T3 · author context-mode (project-scoped)** — `catalog/recipes/context-mode/` exists and
-  declares `persist:`.
-- ✅ **T6 · tests** — `tests/test_persist_allowlist.py`, `tests/test_persist_mounts.py`.
-- ✅ **T5 · ownership guard** — `PersistOwnershipError` in `persist.py` (fails loud on uid mismatch
-  under `--userns=keep-id`).
-- ✅ **T2 · `capability.py` cleanup** — `capability.py:245` host-derives the instance name via
-  `paths.instance_name()`; the stdout regex is gone.
-- ✅ **T7 · HATAGO_PORT consolidation** — single accessor `paths.hatago_port()` /
-  `paths.hatago_endpoint()`; `launcher.py`, `capability.py`, `emit.py` all reference it, no stray
-  literals outside comments.
-- ✅ **T8 · `_service_refs` test** — `tests/test_service_refs.py` (4 tests: collection, dedup,
-  no-services, recipe-without-service-servers).
-- ✅ **T10 · `rules:` recipe field** — merged (`feat/recipe-rules-field`, PR #3).
-- ✅ **T11 · local catalog symlinks** — merged (`feat/local-catalog-symlinks`, PR #4).
-- ✅ **Hooks registration (GAP 2)** — [`docs/research/recipe-stress-test.md`](research/recipe-stress-test.md)'s "one real
-  architecture gap": typed `Recipe.hooks` (`schema.py`), rendered into Claude Code's native
-  `settings.json` hooks shape by `emit.py` (`_recipe_hooks_settings`/`required_settings`/
-  `merge_settings`), wired through `assemble.py`. First consumer: `caveman` (`SessionStart`
-  first-run reminder). Unblocks `context-mode`/`hyperpowers`/`agentmemory` if those recipes are
-  authored later. Migrated `agent-carnet`'s dead `hooks: new_session` block (leftover from the
-  abandoned startup-hooks design) to `init:` in the same pass, since it collided with the newly
-  typed field.
-
-Also previously done (TIER 0): settings.json post-build merge, hermetic CI (`uv run --extra dev
-pytest` required check), `--agent-start-folder`.
+- **2026-06-29 "locked next slice"** — schema `--strict` (T1), `persist:` schema + project scope +
+  global allowlist + ownership guard (T4/T5), `context-mode` (T3), `capability.py` cleanup (T2),
+  HATAGO_PORT consolidation (T7), `_service_refs`/`rules:`/local-catalog-symlinks tests (T8/T10/T11).
+- **Secrets flow** (§B/§C) — `_resolve_launch_secrets()` + `url_env` wiring, shipped via #10;
+  `docs/guides/secrets.md` matches. (Closed decision D4.)
+- **persist lifecycle GC** — `persist_gc.py` + `harnessed-tools persist-list`/`persist-prune`.
+- **Recipe-catalog buildout** — hooks registration (GAP 2, first consumer `caveman`), plus the
+  `beads`, `caveman`, `rtk`, `codebase-memory-mcp`, `serena`, `agent-carnet`, `beads-stealth`,
+  `mikes-universal-setup` recipes now on `main` (this is what the old "recipes that exist" list
+  predated).
 
 ---
 
-## Ranked open work
+## Open work (rendering the `bd` graph)
 
-### TIER 2 — secrets ✅ SHIPPED (confirmed merged to `main` 2026-07-05, not just branched)
-- ✅ **launch-time env-secret injection + `url_env` wiring** (spec §B) — `_resolve_launch_secrets()` in
-  `launcher.py` detects `~/.config/harnessed/.env.schema` + `varlock`, resolves to a mode-0600 temp
-  env-file (plus `OP_SERVICE_ACCOUNT_TOKEN` headless fallback), passed to the container via
-  `--env-file` and unlinked in `finally`; no-ops byte-for-bit when schema/varlock absent. `emit.py`
-  emits `"url": "${VAR}"` placeholders for `url_env` servers so the resolved secret never touches
-  disk. `openbrain-example` now uses `url_env: OB1_URL`. Confirmed on `main` via `git log` (commit
-  `feat(secrets): implement launch-time secrets flow via varlock (#10)`), not pending.
-- ✅ **`secrets.md` docs drift** (spec §C, D4) — confirmed accurate against the shipped code as of
-  2026-07-05 (`docs/guides/secrets.md` describes exactly the flow above). No further action needed.
+### A · Init / schema foundation — the collision hub, land first
+- `main-jeb` **feat/core-recipe-infra** (P2, near-ready, behind=1) — persist typed-array + init
+  infra baseline. **Blocks the 10 stale branches in §D** (they must adopt its schema). Land, then
+  rebase the rest.
+- `main-24l` (P2) — Model A: source recipe `init/` scripts in the attach shell, delete the transient
+  init container (`_run_init_for_stack`/`_init_mount_args`/`_resolve_marker_host_path`).
+- `main-liw` (P2, blocked by `main-24l`) — build lint: reject bash `exit` in sourced `init/` scripts.
+- `main-3va` (P2) — bug: `rules:` fan-out must support flat `.md` files, not just directories.
 
-### TIER 3 — background hygiene, no urgency
-- **Scan-subsystem cleanup** — tracked as bd `main-fut` (same issue as D2 below — one decision, one
-  issue, not two).
-- ✅ **persist lifecycle GC** (confirmed merged to `main` 2026-07-05) — `persist_gc.py`
-  (`list_entries`, `prune_project`) plus `harnessed-tools persist-list` and `harnessed-tools
-  persist-prune --recipe --project [--name] --yes` (refuses without `--yes`) are on `main` (commit
-  `feat(persist): add persist-list and persist-prune CLI subcommands`), not pending.
+### B · beads reliability (found during this review)
+- `main-8oz` (P2) — beads recipe defaults to embedded Dolt, which silently can't do the dependency
+  graph. Switch to server mode + pinned `dolt` in the recipe image (per-container server). Validated
+  by hand this session (dolt v2.1.10, `bd init --server`).
+- **PENDING bd issue (2026-07-05) — beads-as-a-shared-service.** Host-side `bd` was just uninstalled
+  (see incident below) as a stopgap; this is the real fix. No bd ID yet — host `bd`/`dolt` were
+  removed as part of the incident this entry documents, so there's nothing to create the issue
+  *with* until it's re-added inside a container. Run the `bd create` block below from inside a
+  `claude_review-harness` (or any beads-recipe) container against this repo, then delete this
+  bullet and replace it with the resulting `main-xxx` reference.
 
-### BOTTOM — explicitly deprioritized
-- **Compose-backed multi-container services** (spec §D, GAP 7) — tracked as bd `main-9cf`. Serves
-  the hindsight recipe (lowest priority). The single-container `service:` path already works (see
-  `ping`).
+  **Incident that surfaced this (2026-07-05):** `harnessed init claude_review-harness` failed with
+  `bd list`/`bd init` unable to reach a Dolt server — `bd dolt status` reported `Port: 0` / "not
+  running" while `ps` showed a live `dolt sql-server` (PID, port 37055, up since that afternoon).
+  Every `bd` invocation (host or container) computed a fresh ad hoc port, tried to bind, and
+  collided with that process's **exclusive file lock on `.beads/dolt/main/.dolt`** — dolt locks the
+  on-disk data directory itself, independent of network namespace, so a host process and a
+  container process can never both hold a live server against the same `.beads/` at once. Killing
+  the stale process wouldn't have fixed anything — as soon as either side (host meta-tracking bd,
+  or the container's beads-recipe bd) started again, they'd re-collide. Stopgap applied: host `bd`
+  (a `go install`-built binary that had ended up in mise's Go `GOBIN`, shadowing an older manual
+  install at `~/.local/bin/bd`) was deleted from the host entirely; `dolt` (pacman package
+  `dolt 1:2.1.10-1`, `/usr/bin/dolt`) was left for the user to remove via `sudo pacman -R dolt`.
+  Host-only bd is gone for now — this repo's own meta-tracking (the `bd prime` workflow context)
+  needs a place to live again once the service below exists.
 
-## Open decisions
-- **D2 · scan subsystem** — tracked as bd `main-fut` (keep `run_image_scan_online` only, or remove
-  the gating scanner + `harnessed-tools` + `test_scan.py` entirely?). *(Verified `scan.py` still
-  present, still dead code relative to `harnessed build`, as of 2026-07-05.)*
-- **D3 · omp rw mount — RESOLVED (2026-07-03), CONFIRMED CORRECT.** Re-weighed per the note above
-  and closed: the governing principle is "containerize the configuration, not the storage" (see
-  [2026-07-02-cross-harness-identity-and-rules.md](2026-07-02-cross-harness-identity-and-rules.md))
-  — conversations/usage/sessions must stay coherent across every omp-harness stack and native host
-  omp, regardless of which tool configuration launched a session. The full rw mount is what
-  delivers that; it is the *target* pattern, not a risk to trim. `docs/research/home-folder-omp-requirements.md`
-  updated to reconcile its original (superseded) recommendation against this.
-- **D4 · secrets.md — RESOLVED**, see TIER 2 above.
+  **Proposed design — `beads` as a harnessed `service:`** (see `catalog/services/ping` for the
+  existing single-container service pattern, and §D's `ServiceDef`/`_ensure_service` in
+  `src/harnessed/launcher.py`): one long-running `dolt sql-server` sidecar, started once via
+  `harnessed svc up beads` and outliving any single instance, publishing its port to the host loopback
+  so **both** the host `bd` CLI and every container's `bd` can point at the same live server —
+  never spawn their own.
+  - **Multi-project via multi-database, not multi-server.** A single `dolt sql-server` process can
+    host many databases; today each project's beads recipe spins up its *own* server process
+    against its *own* `.beads/dolt` dir with an ad hoc port — that per-project-server model is
+    exactly what collided here. The service should host one database per project (keyed by
+    `metadata.json`'s `project_id` or the issue prefix), all behind one server/port.
+  - **Recipe rework.** The `beads` recipe's `init:` (`bd init --quiet --non-interactive --role
+    maintainer`) currently assumes a local/embedded-or-per-container server. It needs to shrink to:
+    point `bd` at the service (`bd dolt set host <service-host> --update-config`, `bd dolt set port
+    <service-port> --update-config`, `bd dolt set database <project-id>`), never call `bd dolt
+    start`/rely on auto-start. Same reconfiguration applies to a reinstalled host `bd`.
+  - **Data migration.** This repo's existing `.beads/dolt/main/.dolt` (issues, dep edges, the
+    `bd prime` memories) needs to move into the shared service's storage as its "database" for this
+    project — not a fresh `bd init --reinit-local`, which would lose history.
+  - **Open questions:** does the service need auth/multi-tenancy beyond "one database per project"
+    (single-user local dev — probably not); how `harnessed svc up beads` interacts with `harnessed
+    init` (does init become "ensure the service is up" instead of "run bd init locally"); whether
+    this belongs under §D's `main-9cf` compose-backed-services umbrella or is simple enough for the
+    existing single-container `ServiceDef` (leans single-container: one image, one port, one
+    volume — no compose needed).
+
+  ```
+  bd create --validate \
+    --title="beads: run as a shared harnessed service (dolt sql-server sidecar), not per-project/per-container" \
+    --type=feature --priority=2 \
+    --description="Host bd and every beads-recipe container currently each try to run their own \
+  dolt sql-server against the same in-repo .beads/dolt directory when a project is both self-tracked \
+  (host bd for harnessed's own issues) and self-reviewed (claude_review-harness launched against \
+  harnessed itself). Dolt takes an exclusive file lock on the on-disk data directory, independent of \
+  network namespace, so a host-side server and a container-side server can never coexist against the \
+  same .beads/ — whichever starts second fails, and worse, bd's own port-tracking (bd dolt status/show) \
+  desyncs from whichever process actually holds the lock, producing confusing 'Port: 0 / not running' \
+  errors even when a real server is alive. Incident: 2026-07-05, harnessed init claude_review-harness \
+  failing on bd init inside the beads recipe's init step; root-caused to this lock collision, not the \
+  mise-trust bug that was fixed alongside it. Stopgap: host bd was uninstalled entirely so only \
+  containers touch .beads/dolt for now — not a real fix, since the container-side beads recipe still \
+  spins up its own per-project server the same fragile way, and this repo's own bd-prime meta-tracking \
+  has nowhere to run until this lands." \
+    --design="Add a beads service (catalog/services/beads/, following the ping service pattern + \
+  ServiceDef/_ensure_service in src/harnessed/launcher.py): one long-running dolt sql-server sidecar, \
+  started via 'harnessed svc up beads', publishing its port to host loopback so host bd and every \
+  container's bd connect to the SAME process instead of each starting their own. Host one database \
+  per project (keyed by metadata.json's project_id or issue prefix) on that single server -- \
+  multi-database-per-server, not multi-server. Rework the beads recipe's init: step to point bd at \
+  the service (bd dolt set host/port/database --update-config) instead of calling bd init/bd dolt \
+  start locally; apply the same reconfiguration to host bd once reinstalled. Migrate this repo's \
+  existing .beads/dolt/main/.dolt data into the shared service's storage as its per-project database \
+  -- do not bd init --reinit-local, that would lose issue/dependency history. Decide whether this is \
+  simple enough for the existing single-container ServiceDef or belongs under main-9cf's compose-backed \
+  services umbrella (leans single-container: one image, one port, one volume)." \
+    --acceptance="1) harnessed svc up beads starts one dolt sql-server reachable from both host bd \
+  and a launched container's bd. 2) Two projects (e.g. harnessed itself + one other repo) each get \
+  their own database on that single server with no port/lock collisions. 3) This repo's existing \
+  .beads issue/dependency history is migrated in, not reinitialized. 4) beads recipe's init: step no \
+  longer calls bd init/bd dolt start against a local per-container server -- it points at the service. \
+  5) Host bd (reinstalled) and container bd can both operate on this repo's beads data without one \
+  blocking the other."
+  ```
+
+### C · Cross-harness identity + rules
+Research: `research/cross-harness-identity-and-rules.md`, `research/harness-rules-directory-support.md`,
+`research/home-folder-*-requirements.md`. Governing principle: **containerize the configuration, not
+the storage.**
+- `main-ylz` (P3) — stack-level `instructions:` field (→ `.claude/CLAUDE.md`).
+- `main-72j` / `main-7rh` / `main-rlw` / `main-w8k` (P3) — bake identity + rules concatenation for
+  antigravity / codex / opencode / omp respectively.
+
+### D · Recipe-branch backlog (Phase 1 — unmerged, unverified, all blocked on `main-jeb` rebase)
+None build/capability-tested. All behind=34 (rebase onto current `main` first).
+- `main-9sv` — feat/agent-antigravity (antigravity + codex + opencode agents; drops gemini). Also
+  collides with `main-jeb` on `schema.py`/`launcher.py`.
+- `main-91t` / `main-3do` — Superpowers / hyperpowers skill-suites. **Overlap — consolidate before
+  merging either.**
+- `main-b3o` / `main-a3y` — agentmemory / gbrain (service-backed; relate to `main-9cf`).
+- `main-tl6` — headroom (edits shared `Dockerfile.hatago`).
+- `main-13i` — hindsight (relate to `main-9cf`).
+- `main-tln` — solidspec (CLI recipe).
+- `main-p9b` — tokensave. **Overlaps `rtk` (already on main)** — clarify distinct value or drop.
+
+### E · New recipes / features
+- `main-4tp` (P2) — ccstatusline recipe (reverse-engineered config default).
+- `main-c98` (P3) — design: recipe-authored bash `tests/` as an alternative/supplement to `expect:`.
+- `main-ec5` (P3) — self-contained in-pod keyring for antigravity auth persistence.
+- `main-asg` (P3) — Apple `container` support (named network + dynamic MCP endpoint).
+
+### F · Hygiene / tooling
+- `main-fut` (P3) — **decision D2:** keep or remove the standalone `scan.py` scanner + `harnessed
+  scan` subcommands. (scan.py is *live-wired* to the CLI, not dead — it's just not on the
+  build/launch path.)
+- `main-l71` (P4) — unify post-build podman create/cp/rm passes into one helper.
+- `main-5ki` (P3) — verify macOS SSH-agent forwarding on real hardware.
+- `main-2nu` (P4) — **DONE (closed):** overhauled `web/` to match current vocabulary (PR #24 merged:
+  web docs-render pipeline + gemini card removal).
+- `main-qbi` (P4, deferred) — one-shot user install script (not now; capability-first).
+
+### G · Superseded branches to delete (Phase 1 — verify no unique commits, then prune)
+- `main-fbc` (rtk — landed #15), `main-u1h` (serena — landed #17), `main-7oa` (context-mode — on
+  main; branch diverges), `main-i9m` (docs-unpin — `main` already has no submodule),
+  `main-g9p` (origin/chore/move-docs-to-wiki — remote-only, unfetchable this session).
+
+### H · BOTTOM — explicitly deprioritized
+- `main-9cf` (P4) — compose-backed multi-container services (spec §D below). Serves hindsight /
+  gbrain-at-scale. Single-container `service:` already works (`ping`).
 
 ---
 
-## Item specs (reference — verified against code 2026-07-02)
+## Decision history
+- **D2 · scan subsystem** — open, tracked as `main-fut`. *Corrected 2026-07-05:* `scan.py` is
+  reachable via `harnessed scan` subcommands (source-verified: imported at cli.py:24, dispatched by
+  the scan/scan-image/scan-image-online/scan-snyk-container subcommands), not dead code — the decision is
+  keep-or-remove a standalone scanner feature.
+- **D3 · omp rw mount — RESOLVED (2026-07-03).** Governing principle "containerize the
+  configuration, not the storage" (`research/cross-harness-identity-and-rules.md`): the full rw
+  mount is the *target* pattern, not a risk to trim. `research/home-folder-omp-requirements.md`
+  reconciled.
+- **D4 · secrets.md — RESOLVED**, see Shipped / §B–§C.
+- **beads embedded → server (new 2026-07-05)** — embedded Dolt can't do the dependency graph;
+  server mode + pinned dolt per container is the fix. Tracked as `main-8oz`.
 
-### §B · launch-time env-secret injection + `secrets:` declaration
-At launch, harnessed injects **zero** env secrets and calls varlock **zero** times (only build-time
-`SNYK_TOKEN` for the scan layer, `launcher.py:327`). File-based auth (Claude OAuth, omp, gemini/codex)
-reaches the pod via ro mounts, but **arbitrary env-var secrets (API keys for MCP servers/services)
-have no path in.** Direction: a `secrets:` block on `recipe.yaml`/`service.yaml` naming **key + source
-type** (`varlock` / `env` / `envfile`), resolved host-side at launch and injected as `-e` / mode-0600
-`--env-file`. Recipes are shared catalog content — name only the key + source, never an inline
-`op://` ref (that leaks the author's vault structure). Never write resolved values to disk
-(`hatago.config.json` / profile); never log them. First concrete consumer: emit `url_env` for
-url-based MCP recipes like `openbrain-example`.
-
-### §C · `secrets.md` documents an unbuilt launch flow
-`docs/guides/secrets.md` (lines ~48–54) describes a launch-time flow — detect `.env.schema` →
-`varlock load --format env` → mode-0600 temp `--env-file` → spread into both pod members → unlink —
-that **does not exist** in code. Either build §B (preferred — the guide is effectively the spec) or
-correct the guide to match today's reality (build-time `SNYK_TOKEN` only). See D4.
-
-### §D · compose-backed multi-container services
+## Reference spec — §D compose-backed services (for `main-9cf`)
 `ServiceDef` is single-container (name/image/port/volume); `_ensure_service` does one build + one
-`run -d`. It cannot express the reference case (hindsight: db → init → app, two ports, secrets,
+`run -d`. It cannot express the hindsight reference case (db → init → app, two ports, secrets,
 specialized DB image). Direction — **delegate, don't reinterpret:** `ServiceDef` gains a `compose:`
-field (path to the user's existing compose file, mutually exclusive with `image:`); `harnessed svc up`
-runs `podman compose -f <file> up -d` with secret-resolved env (built on §B), waits on a healthcheck,
-and the recipe's `service:` MCP ref points at the app port via `host.containers.internal:<port>`.
-Needs its own design doc — open questions: compose runtime dependency, named-vs-bind volumes,
-lifecycle surface (`svc up|down|list`).
+field (path to the user's compose file, mutually exclusive with `image:`); `harnessed svc up` runs
+`podman compose -f <file> up -d` with secret-resolved env (built on the shipped secrets flow), waits
+on a healthcheck, and the recipe's `service:` MCP ref points at the app port via
+`host.containers.internal:<port>`. Open questions: compose runtime dependency, named-vs-bind
+volumes, lifecycle surface (`svc up|down|list`).

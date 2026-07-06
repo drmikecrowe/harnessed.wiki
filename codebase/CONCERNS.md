@@ -6,14 +6,14 @@ Generated 2026-07-05. Prioritized by severity. Cites file:line where concrete.
 
 ## HIGH
 
-### H-1 — `launcher.py` is a 1,937-line god module with 78 functions
+### H-1 — `launcher.py` is a 1,991-line god module with 77 functions
 
 `src/harnessed/launcher.py` contains the full launch lifecycle, image build orchestration, mount
 construction for every credential type (SSH, GPG, 1Password, YubiKey), firewall, persistence,
 secrets resolution, service management, CLI command definitions, and the Typer app. It has no unit
 tests of its own (see M-1 below — only integration tests via `tests/test_launcher_install.py` and
 `tests/test_launcher_init.py`). Adding or changing any credential-forwarding path requires
-reasoning across all 78 functions at once.
+reasoning across all 77 functions at once.
 
 **Risk:** any refactor, credential path change, or new harness type touches a monolith with no
 isolation seam. Bugs in `_ssh_agent_args`, `_gnupg_mounts`, `_credential_forward_args` are hard to
@@ -27,14 +27,16 @@ right shape — `launcher.py` hasn't been split yet.
 
 ### H-2 — macOS 1Password socket relay is PENDING VERIFICATION (unverified on real hardware)
 
-`src/harnessed/launcher.py:836-868` — `_macos_op_socket_mount_source` is explicitly marked
+`src/harnessed/launcher.py` `_macos_op_socket_mount_source` is explicitly marked
 `PENDING VERIFICATION (macOS-gated — I could not test this from Linux)`. The function attempts to
 reverse-forward the 1Password agent socket into the podman machine VM. If the reverse-forward fails,
 the caller falls back gracefully with a user-facing warning, but the fallback path (raw host socket)
-is likely also broken on macOS (host unix sockets don't traverse the VM boundary). The note at
-`launcher.py:895` confirms users will see a yellow warning and the flow is untested.
+is likely also broken on macOS (host unix sockets don't traverse the VM boundary). The
+user-facing warning emitted when the reverse-forward fails confirms users will see a yellow
+warning and the flow is untested.
 
-Additionally, `launcher.py:850` explicitly notes Docker Desktop is not wired:
+Additionally, the `not wired yet` Docker-Desktop-relay comment in `_macos_op_socket_mount_source`
+explicitly notes Docker Desktop is not wired:
 ```python
 return None  # Docker Desktop uses a different relay; not wired yet (see the todo).
 ```
@@ -42,7 +44,7 @@ return None  # Docker Desktop uses a different relay; not wired yet (see the tod
 **Risk:** Any macOS user with 1Password SSH agent forwarding silently gets a non-functional SSH
 agent mount. Commit signing and `git push` over SSH will fail without feedback beyond the warning.
 
-**Direction:** Verify on macOS hardware per `docs/todos/2026-06-30-macos-ssh-agent-forwarding.md`,
+**Direction:** Verify on macOS hardware (tracked in bd (macOS SSH-agent forwarding = bd main-5ki)),
 or add a hard `[yellow]warning[/yellow]` that macOS SSH agent forwarding is not yet supported
 instead of a partial attempt that fails silently.
 
@@ -50,11 +52,11 @@ instead of a partial attempt that fails silently.
 
 ### H-3 — In-container GPG signing is incomplete (scoped follow-up not tracked)
 
-`src/harnessed/launcher.py:1004-1005` states that full openpgp GPG signing in-container (for
+The `_gnupg_mounts` docstring in `src/harnessed/launcher.py` states that full openpgp GPG signing in-container (for
 non-YubiKey keys, even via agent) is a "scoped follow-up." The current `_gnupg_mounts` correctly
 avoids mounting `private-keys-v1.d/` (prevents secret exfil), but the consequence is that software
-GPG keys cannot sign commits in-container. The follow-up is mentioned only in a comment pointing at
-`docs/todos/2026-06-30-macos-ssh-agent-forwarding.md`, which may not be tracked as a `bd` issue.
+GPG keys cannot sign commits in-container. The follow-up is tracked in bd (macOS SSH-agent
+forwarding = bd main-5ki).
 
 **Risk:** Users expecting GPG commit signing via software keys (not YubiKey) will get a silent
 failure (git commit succeeds, gpg signing fails or falls back unsigned depending on git config).
@@ -104,8 +106,8 @@ update `tests/test_scan.py`.
 
 `pyproject.toml` has no `[tool.ruff]`, `[tool.mypy]`, or any formatter configuration. The project
 uses type hints throughout (`src/harnessed/schema.py`, `launcher.py`, etc.), but nothing enforces
-them. There is one `# noqa: E731` suppression in `src/harnessed/launcher.py:182` (lambda
-assignment) and one in test imports, implying ruff/flake8 was run manually at some point but not
+them. There is one `# noqa: E731` suppression on the `norm = lambda` in `src/harnessed/launcher.py`
+(lambda assignment) and one in test imports, implying ruff/flake8 was run manually at some point but not
 wired into CI.
 
 **Risk:** type regressions and style inconsistencies accumulate silently between contributors.
@@ -120,18 +122,6 @@ own advisory DB snapshot. If a critical vulnerability is added post-2.10.1, inst
 get it until the pin is bumped explicitly.
 
 **Risk:** `harnessed-tools scan` may report clean against a stale advisory database.
-
----
-
-### M-5 — Two untracked catalog entries not yet committed
-
-`git status` shows the following as untracked (`??`):
-- `catalog/recipes/beads-stealth/` — a new recipe (fully authored, has Dockerfile, recipe.yaml,
-  README.md, PLAN.md)
-- `catalog/stacks/claude_review-harness/` — a new stack (has stack.yaml)
-
-These are functional and referenced in ROADMAP.md but are not committed. If the branch is lost or
-rebased, the work is lost.
 
 ---
 
@@ -223,5 +213,5 @@ These are documented open decisions, not newly discovered concerns:
   entirely. Tracked as `bd main-fut`.
 - **D-compose** — multi-container `compose:` service support (`catalog/stacks/` pattern) is
   explicitly bottom priority (`bd main-9cf`).
-- **macOS agent forwarding** — `docs/todos/2026-06-30-macos-ssh-agent-forwarding.md` is the
-  canonical tracking doc for H-2 and H-3 above.
+- **macOS agent forwarding** — tracked in bd (macOS SSH-agent forwarding = bd main-5ki) for H-2
+  and H-3 above.

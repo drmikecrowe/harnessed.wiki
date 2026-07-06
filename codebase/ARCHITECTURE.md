@@ -305,8 +305,10 @@ This is the most complex multi-step state transformation in the codebase:
 
 ## Harness abstraction
 
-All harnesses (claude, omp, opencode, gemini, antigravity, codex) share the same assembled profile
-and the same hatago MCP hub. They differ only in:
+The profile model is designed to be harness-agnostic: any harness shares the same assembled profile
+and the same hatago MCP hub. On main today, only **claude** and **omp** are launchable (they have a
+`catalog/agents/<name>/agent.yaml`); **opencode, gemini, antigravity, codex** are planned/unmerged
+(base Dockerfiles only, no `agent.yaml` — bd main-9sv). Harnesses differ only in:
 
 - **How they read the profile**: claude is native; omp uses the claude-hooks-bridge; gemini/codex
   use image-baked config files that point at hatago.

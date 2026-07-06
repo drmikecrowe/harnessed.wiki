@@ -101,6 +101,10 @@ app = typer.Typer(
 )
 ```
 
+Only `claude` and `omp` are launchable today (only `catalog/agents/claude` and `catalog/agents/omp`
+ship an `agent.yaml`). `opencode`/`gemini`/`antigravity`/`codex` have base Dockerfiles but no agent
+definition — planned/unmerged, not shipped (tracked as `bd main-9sv`).
+
 `cli.py` (`harnessed-tools`) uses the standard library `argparse` instead of Typer.
 
 ---
@@ -140,8 +144,8 @@ harnessed       = "harnessed.launcher:main"
 - **`harnessed`** (`launcher.py`) — the user-facing launcher; drives podman, builds images, starts
   pods, manages persist directories, seeds credentials. Built with Typer.
 - **`harnessed-tools`** (`cli.py`) — the emit-only build-time assembler (runs inside the tools
-  image, never invokes podman). Built with argparse. Subcommands: `assemble`, `scan`, `test`,
-  `capability-test`, `persist-list`, `persist-prune`, `synclinks`.
+  image, never invokes podman). Built with argparse. Subcommands: `assemble`, `test`, `scan`,
+  `scan-image`, `scan-image-online`, `scan-snyk-container`, `persist-list`, `persist-prune`.
 
 ---
 
