@@ -442,7 +442,7 @@ extensions:                     # omp-native extensions installed into the insta
 ```yaml
 name: claude-openbrain-headroom-caveman
 harness: claude               # claude | omp | opencode | gemini | antigravity | codex  (exactly one)
-permissions: yolo             # prompt (default) | yolo — writes per-harness skip-permission
+permissions: yolo             # prompt | auto (default) | yolo — writes per-harness skip-permission
                               #   config (Permissions.md) into the profile; safe in an isolated instance
 
 recipes: [openbrain, headroom, caveman]

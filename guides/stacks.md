@@ -32,7 +32,7 @@ name: <stack>                     # required
 harness: claude                   # claude | omp  (exactly one)
 recipes: [a, b, c]                # list of catalog/recipes/ to compose
 services: [ping]                  # optional — shared sidecars to attach (auto-started on launch)
-permissions: yolo                 # optional — prompt (default) | yolo (writes skip-permission config)
+permissions: yolo                 # optional — prompt | auto (default) | yolo (writes skip-permission config)
 state:                            # optional
   persist: true                   # default; `--fresh` overrides at runtime
   session_state: host             # host (default — sessions persist, inspectable) | volume
