@@ -46,7 +46,9 @@ fails with *"cannot connect to 1Password app"* no matter which socket is mounted
 the `op` app-auth transport.)
 
 1. The launcher detects `~/.config/harnessed/.env.schema` (one `[ -f ]` test — inert when
-   absent; with no schema, `varlock` is never invoked).
+   absent; with no schema, `varlock` is never invoked). It then layers **per-project** env on
+   top (see "Per-project env" below) — the steps here describe the global schema; a project
+   schema resolves identically, just rooted at the project directory.
 2. It runs `varlock load --format env` **on the host**, in the schema's directory. The first
    run prompts the 1Password desktop app to **Authorize** your terminal for CLI access —
    approve it once and the grant persists.
@@ -62,6 +64,27 @@ This needs `varlock` on the host (`npm i -g varlock`); `op` (already on most 1Pa
 driven by varlock via app-auth. The "podman-only host" invariant still holds for the
 **no-secrets** path — varlock is never touched without a schema. Hosts without host `varlock`
 fall back to the headless path below.
+
+## Per-project env (layered over the global schema)
+
+Beyond the user-global `~/.config/harnessed/.env.schema`, the launcher also discovers env from
+the **project directory** you launch in, and layers it **on top of** the global schema. Both
+sources reach the pod; on a key collision, **the project value wins** (podman applies multiple
+`--env-file` flags last-wins, and the launcher orders them `[global, project]`).
+
+Two per-project cases, checked in order:
+
+| Project has… | What happens |
+|---|---|
+| `<project>/.env.schema` | Resolved via `varlock load` in the project dir — varlock cascades any `.env` / `.env.local` overlays on top of the schema, and `op://` refs resolve exactly as the global schema does. Result is a mode-0600 temp `--env-file`, unlinked after launch. |
+| `<project>/.env` only (no schema) | The plain file is passed **straight through** as a `--env-file` — **no varlock invocation, no resolution**, literal `KEY=VALUE` only. It is your own file, so it is **never unlinked**. |
+
+Notes:
+- A project `.env.schema` takes precedence over a plain `.env` in the same project (varlock
+  already cascades the `.env`), so only one project source is used.
+- The plain-`.env` path never runs varlock — a project with only a `.env` needs neither
+  `varlock` on PATH nor any 1Password backend.
+- With no global schema and no project env, `harnessed` is bit-for-bit today's behavior.
 
 ## Headless / CI fallback (`OP_SERVICE_ACCOUNT_TOKEN`)
 
