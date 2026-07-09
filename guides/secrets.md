@@ -77,13 +77,14 @@ Two per-project cases, checked in order:
 | Project has… | What happens |
 |---|---|
 | `<project>/.env.schema` | Resolved via `varlock load` in the project dir — varlock cascades any `.env` / `.env.local` overlays on top of the schema, and `op://` refs resolve exactly as the global schema does. Result is a mode-0600 temp `--env-file`, unlinked after launch. |
-| `<project>/.env` only (no schema) | The plain file is passed **straight through** as a `--env-file` — **no varlock invocation, no resolution**, literal `KEY=VALUE` only. It is your own file, so it is **never unlinked**. |
+| `<project>/.env` only (no schema) | **No varlock invocation, no resolution** — the file is copied into a mode-0600 temp `--env-file` with surrounding quotes and any `export ` prefix stripped (so `KEY="v"` reaches the container as `v`, not `"v"` — podman keeps quotes literal). Your own `.env` is never modified; the temp is unlinked after launch. |
 
 Notes:
 - A project `.env.schema` takes precedence over a plain `.env` in the same project (varlock
   already cascades the `.env`), so only one project source is used.
 - The plain-`.env` path never runs varlock — a project with only a `.env` needs neither
-  `varlock` on PATH nor any 1Password backend.
+  `varlock` on PATH nor any 1Password backend. Values are read literally (quotes stripped);
+  there is no variable interpolation or `op://` resolution on this path.
 - With no global schema and no project env, `harnessed` is bit-for-bit today's behavior.
 
 ## Headless / CI fallback (`OP_SERVICE_ACCOUNT_TOKEN`)
