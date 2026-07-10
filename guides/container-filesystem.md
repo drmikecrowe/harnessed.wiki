@@ -106,18 +106,29 @@ token) — the stub never contains token material.
 |-----------|----------------|------|-------|
 | `~/.omp/agent/` | `$HOME/.omp/agent/` | `rw` | omp harness only; full host-state sharing |
 
-### git credentials (opt-in, `forward_git_credentials: true` in `stack.yaml`)
+### SSH signing/auth agent + git config (always forwarded when present)
 
-All items below are **read-only** unless noted. Only mounted when the corresponding host
-file/dir/socket exists.
+Forwarded **automatically** whenever the host agent socket is live — no `forward_git_credentials`
+needed. Safe as a default because the agent exposes no key material and gates every sign/auth behind
+a host-side 1Password approval or YubiKey touch, and the git config is a public signing-key
+reference, not a secret. All **read-only** unless noted; only mounted when the host file/socket exists.
 
 | Host path | Container path | Mode | Notes |
 |-----------|----------------|------|-------|
 | `~/.1password/agent.sock` (Linux) or macOS equivalent | `$HOME/.1password/agent.sock` | socket | 1Password SSH agent; sets `$SSH_AUTH_SOCK` |
 | gpg-agent SSH socket (`gpgconf --list-dirs agent-ssh-socket`) | `$HOME/.gnupg-sockets/S.gpg-agent.ssh` | socket | YubiKey fallback; sets `$SSH_AUTH_SOCK` when 1Password absent |
-| `~/.gnupg/pubring.kbx`, `trustdb.gpg`, `gpg.conf`, `gpg-agent.conf`, `sshcontrol` | `$HOME/.gnupg/<name>` | `ro` | Non-secret GPG surface only; `private-keys-v1.d/` is explicitly excluded |
 | `~/.config/git/` (or `~/.gitconfig`) | `$HOME/.config/git/` (or `$HOME/.gitconfig`) | `ro` | Carries `user.signingkey`, `gpg.format=ssh`, etc. |
-| `~/.ssh/config`, `known_hosts`, `*.pub` | `$HOME/.ssh/<name>` | `ro` | Non-secret SSH surface; always forwarded when present |
+
+### git credentials (opt-in, `forward_git_credentials: true` in `stack.yaml`)
+
+The **secret-bearing** surface — only mounted when a stack sets `forward_git_credentials: true`, and
+only when the corresponding host file/dir/device exists. All **read-only** unless noted.
+
+| Host path | Container path | Mode | Notes |
+|-----------|----------------|------|-------|
+| `~/.config/gh/hosts.yml` | `$HOME/.config/gh/hosts.yml` | `ro` | gh oauth token — so `gh` authenticates as you |
+| `~/.gnupg/pubring.kbx`, `trustdb.gpg`, `gpg.conf`, `gpg-agent.conf`, `sshcontrol` | `$HOME/.gnupg/<name>` | `ro` | Non-secret GPG surface only; `private-keys-v1.d/` is explicitly excluded |
+| `~/.ssh/config`, `known_hosts`, `*.pub` | `$HOME/.ssh/<name>` | `ro` | Non-secret SSH surface |
 | `~/.ssh/<name>` where `<name>` is in `stack.yaml` `ssh_keys:` | `$HOME/.ssh/<name>` | `ro` | Opt-in private keys; honored only from user overlay catalog |
 | YubiKey USB device | `--device` passthrough | — | Linux only; when YubiKey is attached |
 
@@ -170,22 +181,13 @@ project's `.gitignore` idempotently. `vcs: tracked` leaves `.gitignore` untouche
 
 ---
 
-## Init markers
+## Init (`init:`)
 
-`init:` marker paths resolve using the same helpers as persist mounts — there is no
-separate path logic. Given `init.marker.scope` and `init.marker.location`:
-
-| `scope` | `location` | Marker host path |
-|---------|-----------|-----------------|
-| `workspace` | `host` | `persist/<recipe>/<workspace_hash>/<name>/` (or `…/<file>` if `file:` set) |
-| `project` | `host` | `persist/<recipe>/<git-common-dir-hash>/<name>/` (or `…/<file>` if `file:` set) |
-| `workspace` or `project` | `in_repo` | `<project_path>/<name>/` (or `…/<file>` if `file:` set) |
-
-`scope: global` is not allowed on an init marker (rejected by schema validation).
-
-If the marker path exists, `harnessed` skips the recipe's init command. If it's absent,
-init runs as a one-shot `podman run --rm` with the same persist bind-mounts as a normal
-launch, then the marker is expected to appear as a side-effect of the init command.
+`init:` has **no host-side marker** (the declarative marker was removed — "Model A"). The `run`
+command is sourced inline in the attach shell before the harness starts, on **every** attach, so it
+must self-gate cheaply (e.g. `bd list >/dev/null 2>&1 || bd init`). There are no per-recipe marker
+files and no transient `podman run --rm`. See
+[recipe authoring — One-time init](recipe-authoring.md#one-time-init-init).
 
 ---
 

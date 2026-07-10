@@ -71,13 +71,17 @@ persist:                        # list of entries; each declares scope + locatio
     scope: global
 
 # --- One-time init (optional) ---
-init:                           # run once per project, gated on marker existence
-  marker:
-    scope: workspace            # workspace | project (NOT global)
-    location: host              # host | in_repo — same axes as persist:
-    name: <dir-name>            # for host: the persist dir name; for in_repo: workspace-relative path
-    file: <subpath>             # OPTIONAL — specific file/dir under name to check
-  run: <shell-command>          # required — runs in a transient podman run --rm, no secrets
+init:                           # Model A — no host-side marker
+  run: <shell-command>          # required — sourced inline in the attach shell on EVERY launch;
+                                # must self-gate (e.g. `bd list >/dev/null 2>&1 || bd init`)
+
+# --- Manual-setup note (optional) ---
+setup:                          # a plain-English "do this once" note, harness-agnostic
+  summary: <one-line summary>   # required — rendered into the ## Setup section of each identity file
+  reference: <url>              # required — upstream setup docs
+  condition: <shell-command>    # OPTIONAL — exits 0 while the step is STILL needed (e.g. `! bd list`);
+                                # when set, the assembler synthesizes a self-gating Claude
+                                # SessionStart hook and suppresses the static Claude bullet
 ```
 
 Notes:
@@ -92,8 +96,8 @@ Notes:
   where relevant; see [`catalog/recipes/omp/recipe.yaml`](../../catalog/recipes/omp/recipe.yaml) for `extensions`.
 - `hooks` is a TYPED field (GAP 2): `{EventName: [{command, matcher?}]}`, merged by the assembler
   into the profile's `settings.json` using Claude Code's native hook shape. `command` runs INSIDE
-  Claude Code's own hook runner every time the event fires (not a launcher-side, once-per-project
-  mechanism — that's `init:`, see above). See [`catalog/recipes/caveman/recipe.yaml`](../../catalog/recipes/caveman/recipe.yaml)
+  Claude Code's own hook runner every time the event fires (distinct from `init:`, which the launcher
+  sources in the attach shell before the harness starts — see below). See [`catalog/recipes/caveman/recipe.yaml`](../../catalog/recipes/caveman/recipe.yaml)
   for a first-run `SessionStart` reminder example.
 
 If a recipe needs to install tooling into the stack image, it ships a `Dockerfile` alongside
@@ -186,76 +190,76 @@ harnessed-tools persist-prune --recipe beads --project /path/to/proj --scope pro
 
 ### One-time init (`init:`)
 
-Some recipes need a **one-time per-project setup** that can't happen at image build time — because
-the project isn't mounted during `podman build`. `bd init`, for example, creates `.beads/` inside
-the mounted project dir; there is no project to initialize at build time.
+Some recipes need setup that can't happen at image build time — because the project isn't mounted
+during `podman build`. `bd init`, for example, creates `.beads/` inside the mounted project dir;
+there is no project to initialize at build time.
 
-The `init:` block wires this into the launcher lifecycle. The launcher checks a host-side **marker**
-before every `harnessed launch` (and you can run it explicitly with `harnessed init <stack>`). If
-the marker path doesn't exist, it runs the init command in a transient one-shot container with the
-same project + persist bind-mounts as a normal launch, then exits. Subsequent launches see the
-marker and skip the step — idempotent by construction.
+**Model A — no host-side marker.** The `init.run` command is **sourced inline in the attach shell**
+(the same process that then execs the harness), before the agent starts, on **every** attach
+(re-attach, a second terminal). Any env it exports (e.g. beads' `BEADS_DIR`) flows straight into the
+agent — no `profile.d`, no transient `podman run --rm`, no `harnessed init` sub-command, no marker
+files. Because it runs every time, `run` must **self-gate cheaply and be idempotent**:
 
 ```yaml
 init:
-  marker:
-    scope: project        # workspace | project — same scope axis as persist:
-    location: host        # host | in_repo — same location axis as persist:
-    name: .beads          # for location: host — the persist dir name (resolves to ~/<name> in container)
-                          # for location: in_repo — a path relative to the workspace root
-    file: config          # OPTIONAL — a specific file/dir under 'name' to check; absent = check name itself
-  run: bd init --quiet --stealth   # required — the shell command to run inside a transient container
+  run: bd list >/dev/null 2>&1 || bd init --quiet --stealth   # self-gating: no-op once initialized
 ```
 
-**Scope/location reuse:** `init.marker` uses the same vocabulary as `persist:`, but `scope: global`
-is explicitly rejected (a global path can't mark per-project initialization). The marker path
-resolves via the same `paths.persist_project_dir` / `paths.persist_workspace_dir` helpers that
-`_persist_mounts` uses, so the marker always points at the same directory the persist entry mounts.
+**No `exit`:** because `run` is sourced, a bash `exit` would kill the attach shell before the
+harness starts — the assembler rejects an `init.run` containing `exit` at parse time.
 
-**No secrets:** `harnessed init` uses a transient `podman run --rm` with no pod, no hatago, and
-zero secrets/varlock involvement — same principle as `harnessed build` (both must always work
-without credentials).
+**Hard failure:** a non-zero exit from `run` aborts the attach with a clear message. An agent working
+against a half-initialized tool is worse than an explicit failure.
 
-**Hard failure:** a non-zero exit from `run` is a hard error that aborts with a clear message.
-An agent working against a half-initialized tool is worse than an explicit failure.
+### Manual-setup note (`setup:`)
+
+When a first-time step is too footprint-heavy to auto-run on every attach (e.g. `bd setup` writes
+`.claude/settings.json` + `CLAUDE.md` into the project), declare a **harness-agnostic `setup:` note**
+instead of `init:`. It renders one plain-English bullet into the `## Setup` section that every
+harness's identity/rules file already carries (CLAUDE.md, `.codex/AGENTS.md`, opencode persona, omp
+`APPEND_SYSTEM.md`, GEMINI.md) — a note to the user, not a command harnessed runs.
+
+```yaml
+setup:
+  summary: Run `bd init --server ...` then `bd setup <harness> --project`, then restart the agent.
+  reference: https://github.com/gastownhall/beads
+  condition: '! bd list >/dev/null 2>&1'   # OPTIONAL
+```
+
+**`condition`** (optional): a shell command already present in the built image that exits 0 while the
+step is **still needed**. When set, the assembler synthesizes a self-gating Claude `SessionStart` hook
+from it (prints the summary until the condition stops firing) and **suppresses** Claude's static
+`## Setup` bullet for this recipe — the hook is strictly better there (silent once configured). Other
+harnesses have no live per-session check, so they keep the static bullet unconditionally.
 
 #### Worked example
 
-[`catalog/recipes/beads/recipe.yaml`](../../catalog/recipes/beads/recipe.yaml) is the reference
-implementation. It host-persists `.beads/` under `scope: project` (shared across all worktrees)
-and runs `bd init --quiet --stealth` once to create it:
+[`catalog/recipes/beads-team/recipe.yaml`](../../catalog/recipes/beads-team/recipe.yaml) is the
+reference. beads' first-time setup writes into the project and can't be made reliably
+idempotent/footprint-free across every git layout, so it uses `setup:` (self-gated on Claude by
+`setup.condition`), **not** `init:`:
 
 ```yaml
+setup:
+  summary: >-
+    Run `bd init --server --quiet --non-interactive --role maintainer && bd config set
+    dolt.auto-commit on` then `bd setup <harness> --project` once per workspace, then restart
+    the agent.
+  reference: https://github.com/gastownhall/beads
+  condition: '! bd list >/dev/null 2>&1'
+
 persist:
   - name: .beads
-    scope: project
-    location: host
-
-init:
-  marker:
-    scope: project
-    location: host
-    name: .beads
-  run: bd init --quiet --stealth
+    scope: workspace
+    location: in_repo
+    vcs: tracked
 ```
 
-Because `persist:` mounts `$XDG_DATA_HOME/harnessed/persist/beads/<project-hash>/.beads/` at
-`~/.beads`, and the Dockerfile bakes `ENV BEADS_DIR=/home/harnessed/.beads`, the init command
-runs against the right location — always, regardless of which directory the agent is working in.
-
-After `harnessed build claude_beads`:
-
-```bash
-harnessed init  claude_beads              # explicit one-time init (or just: harnessed claude_beads)
-harnessed claude_beads                    # auto-checks init; skips if .beads/ already exists
-harnessed init  claude_beads             # idempotent — prints "already initialized", exits 0
-```
-
-**WHY this exists and not an agent-driven alternative:** "have the agent run `bd init` on first
-use" is nondeterministic — the agent might not, especially in a new project with no context. A
-Dockerfile `RUN bd init` is impossible (no project mounted at build time). The `init:` mechanism
-gives recipe authors a deterministic, harness-independent hook that fires before the agent ever
-starts, so every project begins in a known state.
+**WHY `setup:` and not an agent-driven alternative:** "have the agent run `bd init` on first use" is
+nondeterministic — the agent might not, especially in a new project with no context. A Dockerfile
+`RUN bd init` is impossible (no project mounted at build time). `setup:` gives the author a
+deterministic, harness-independent note (self-gating on Claude), and `init:` gives a deterministic
+in-shell hook for the lighter-weight, safely-idempotent cases.
 
 ### Recipe conflicts (`conflicts:`)
 
