@@ -23,6 +23,8 @@ planning notes — it's mirrored into the [main repo](https://github.com/drmikec
 - [Service authoring](guides/service-authoring.md)
 - [Stacks](guides/stacks.md)
 - [Secrets (varlock + 1Password)](guides/secrets.md)
+- [AWS SSO credentials in containers](guides/aws-sso.md)
+- [Egress firewall & exposing services](guides/egress.md)
 - [Container filesystem layout](guides/container-filesystem.md)
 - [Troubleshooting](guides/troubleshooting.md)
 

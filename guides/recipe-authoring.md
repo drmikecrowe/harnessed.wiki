@@ -75,6 +75,13 @@ init:                           # Model A — no host-side marker
   run: <shell-command>          # required — sourced inline in the attach shell on EVERY launch;
                                 # must self-gate (e.g. `bd list >/dev/null 2>&1 || bd init`)
 
+# --- Egress + tools (optional) — see egress.md ---
+egress:                         # extra outbound hosts this recipe needs; appended to the container
+  - api.pulumi.com              # egress firewall ONLY when this recipe is in the stack. Bare
+                                # hostnames only (no scheme/path/port).
+tools:                          # pinned mise tools installed as a `mise use -g` layer (no Dockerfile
+  - pulumi@3.140.0              # needed). MUST be pinned — `@latest`/bare name is rejected.
+
 # --- Manual-setup note (optional) ---
 setup:                          # a plain-English "do this once" note, harness-agnostic
   summary: <one-line summary>   # required — rendered into the ## Setup section of each identity file
@@ -94,6 +101,9 @@ Notes:
   (design §7).
 - Forward-parsed fields (`plugins`, `deps`, `extensions`) are accepted but only exercised
   where relevant; see [`catalog/recipes/omp/recipe.yaml`](../../catalog/recipes/omp/recipe.yaml) for `extensions`.
+- `egress` opens the container's default-DROP egress firewall for the listed hosts, and `tools`
+  installs pinned CLIs with no Dockerfile — together they let a recipe expose a cloud service (e.g.
+  Pulumi) as pure YAML. Full guide: [egress & exposing services](egress.md).
 - `hooks` is a TYPED field (GAP 2): `{EventName: [{command, matcher?}]}`, merged by the assembler
   into the profile's `settings.json` using Claude Code's native hook shape. `command` runs INSIDE
   Claude Code's own hook runner every time the event fires (distinct from `init:`, which the launcher

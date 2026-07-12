@@ -10,9 +10,12 @@
 - [Recipe authoring](guides/recipe-authoring.md)
 - [Service authoring](guides/service-authoring.md)
 - [Stacks](guides/stacks.md)
+- [Extending stacks (proposed)](guides/extending-stacks.md)
 - [Recipe catalog](guides/recipe-catalog.md)
 - [System prompt & rules (proposed)](guides/system-prompt.md)
 - [Secrets](guides/secrets.md)
+- [AWS SSO](guides/aws-sso.md)
+- [Egress & exposing services](guides/egress.md)
 - [Troubleshooting](guides/troubleshooting.md)
 
 **Codebase Map**
