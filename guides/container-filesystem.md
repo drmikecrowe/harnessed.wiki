@@ -173,6 +173,21 @@ data where it expects. Gated by `$XDG_CONFIG_HOME/harnessed/persist-allowlist` (
 `~/.gnupg`, `~/.config/harnessed`, `$HOME` itself) are hard-denied regardless of the
 allowlist.
 
+**Path-preserving ≠ `$HOME`-relative.** The pod's `$HOME` is `/home/harnessed`, so a host
+dotdir mounted this way lands at `/home/you/.foo`, *not* `~/.foo` — a tool that looks under
+`$HOME` will not find it. The launcher exports `HOST_HOME` into the attach shell for exactly
+this case; point the tool at the mirrored path from the recipe's `init:`. The `pulumi` recipe
+is the reference implementation (see the [Pulumi guide](pulumi.md)):
+
+```yaml
+persist:
+  - scope: global
+    path: ~/.pulumi        # the real host dir: credentials.json + the plugin cache
+
+init:
+  run: export PULUMI_HOME="$HOST_HOME/.pulumi"
+```
+
 ### `scope: workspace|project`, `location: in_repo` — inside the workspace, no extra mount
 
 No additional bind-mount: the entry lives inside the path-mirrored workspace mount, which

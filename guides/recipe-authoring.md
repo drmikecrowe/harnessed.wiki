@@ -215,6 +215,17 @@ init:
   run: bd list >/dev/null 2>&1 || bd init --quiet --stealth   # self-gating: no-op once initialized
 ```
 
+**Contract env.** The attach shell exports these before any `init.run` runs:
+
+| Variable | Value |
+| --- | --- |
+| `PROJECT_DIR` | The resolved launch path |
+| `MAIN_REPO_DIR` | `git-common-dir` (the bare repo dir in a bare + linked-worktree layout) |
+| `CONTAINER_WORKSPACE_DIR` / `HOST_WORKSPACE_DIR` | The workspace mount (path-mirrored, so both are the same) |
+| `HOST_HOME` | The **host's** `$HOME` — the pod's is `/home/harnessed`. Needed to reach a `scope: global` persist dir, which is mounted path-preserving (e.g. `export PULUMI_HOME="$HOST_HOME/.pulumi"`). |
+
+Socket-backed project-scoped services additionally export their container-side socket path.
+
 **No `exit`:** because `run` is sourced, a bash `exit` would kill the attach shell before the
 harness starts — the assembler rejects an `init.run` containing `exit` at parse time.
 

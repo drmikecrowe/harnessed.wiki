@@ -15,7 +15,9 @@
 - [System prompt & rules (proposed)](guides/system-prompt.md)
 - [Secrets](guides/secrets.md)
 - [AWS SSO](guides/aws-sso.md)
+- [Pulumi (host login forwarding)](guides/pulumi.md)
 - [Egress & exposing services](guides/egress.md)
+- [Git hooks & the secret gate](guides/git-hooks.md)
 - [Troubleshooting](guides/troubleshooting.md)
 
 **Codebase Map**
