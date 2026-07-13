@@ -66,20 +66,18 @@ git config --unset core.hooksPath            # repo-local
 git config --global --unset-all core.hooksPath   # global
 ```
 
-### `--allow-missing-config` is not optional
+### A hook that references a tracked file breaks older branches
 
-Hooks are shared across worktrees (rule 2), but `.pre-commit-config.yaml` is a *tracked file* that
-only exists on branches carrying it. Check out an older branch — or a worktree on `main` before the
-config landed — and every commit dies with:
+Hooks are shared across worktrees (rule 2), but whatever the hook *points at* — a script, a config —
+is usually a **tracked file** that only exists on branches carrying it. Check out an older branch, or
+a worktree on `main` from before it landed, and every commit there dies: `No .pre-commit-config.yaml
+file was found`, or a bare `exec .githooks/…` failing with "not found".
 
-```
-No .pre-commit-config.yaml file was found
-```
-
-Install with `--allow-missing-config` so the hook no-ops where there is no config:
+Both have the same cure — make the hook a no-op when its target is absent:
 
 ```bash
-pre-commit install --hook-type pre-commit --hook-type pre-push --allow-missing-config
+[ -x .githooks/gitleaks-precommit ] || exit 0     # plain shim
+pre-commit install … --allow-missing-config       # pre-commit's equivalent
 ```
 
 ### pre-commit preserves an existing hook — and other installers fight it
@@ -105,27 +103,62 @@ pre-commit hook instead of letting two installers own one file:
 
 One mechanism, one config, committed and shared with the team. No `.legacy`, no clobbering.
 
+## The policy: harnessed ships hook LOGIC, never hook WIRING
+
+This falls straight out of rule 3. The wiring is a *contested resource* — one file per event, no
+chaining — so any tool that claims `.git/hooks/pre-commit` is at war with every other tool that
+wants it. The scan *logic*, on the other hand, is contested by nobody: a script that reads staged
+content and exits non-zero composes with any wiring at all.
+
+So:
+
+> A recipe that needs a host git hook **ships a script**. It never writes `.git/hooks`, never sets
+> `core.hooksPath`, and never requires a hook framework. **How the script gets wired is the user's
+> choice.**
+>
+> Agent-side gating uses **harness hooks** (`PreToolUse`), which harnessed owns end to end and which
+> need no user setup.
+
+Requiring a framework would buy no enforcement anyway: `--no-verify` bypasses *any* git hook, plain
+or framework-managed. Enforcement lives in the container gate, which is not a git hook.
+
 ## Setting up the host secret gate
 
 ```bash
 mise use -g gitleaks@8.30.1     # or brew install gitleaks
-pre-commit install --hook-type pre-commit --hook-type pre-push --allow-missing-config
 ```
 
-`.pre-commit-config.yaml` (already in the repo):
+Then wire the two scripts — `.githooks/gitleaks-precommit` and `.githooks/gitleaks-push` — however
+you already work.
+
+**Plain git hooks, no framework:**
+
+```bash
+H=$(git rev-parse --git-common-dir)/hooks
+printf '#!/bin/sh\n[ -x .githooks/gitleaks-precommit ] || exit 0\nexec .githooks/gitleaks-precommit\n' > "$H/pre-commit"
+printf '#!/bin/sh\n[ -x .githooks/gitleaks-push ] || exit 0\nexec .githooks/gitleaks-push "$@"\n'     > "$H/pre-push"
+chmod +x "$H/pre-commit" "$H/pre-push"
+```
+
+The `[ -x … ] || exit 0` guard is not decoration. Hooks are shared across worktrees (rule 2) but the
+scripts are *tracked files* — check out a branch or worktree predating them and an unguarded `exec`
+dies with "not found", failing **every commit** there. (pre-commit has the same hazard and the same
+cure: `--allow-missing-config`.)
+
+**Already using pre-commit?** Point it at the same scripts:
 
 ```yaml
-repos:
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
-    hooks:
-      - id: gitleaks
-        stages: [pre-commit]
-
   - repo: local
     hooks:
+      - id: gitleaks-precommit
+        name: Detect hardcoded secrets (staged)
+        entry: .githooks/gitleaks-precommit
+        language: script
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true
       - id: gitleaks-push
-        name: Detect hardcoded secrets in commits being pushed
+        name: Detect hardcoded secrets (commits being pushed)
         entry: .githooks/gitleaks-push
         language: script
         stages: [pre-push]
@@ -133,7 +166,16 @@ repos:
         always_run: true
 ```
 
-Bump the pin with `pre-commit autoupdate`.
+**lefthook / husky / your own dispatcher:** point the pre-commit and pre-push steps at the same two
+paths. Nothing else to do.
+
+The push script works under all of them: it takes the range from `PRE_COMMIT_FROM_REF` /
+`PRE_COMMIT_TO_REF` if pre-commit set them, else from git's stdin ref list (how a plain pre-push hook
+is told what is being pushed), else from the branch's upstream.
+
+Note gitleaks itself is pinned **once**, by mise — so the host and the pod agree on the version. A
+framework that builds its own copy (pre-commit's `repo: gitleaks` does) gives you a second binary and
+a second pin to keep in sync.
 
 ## Traps that make a gate worse than useless
 
@@ -187,9 +229,10 @@ refused as if it held a secret, and the natural next step would have been to rip
 ## Escape hatches
 
 ```bash
-SKIP=gitleaks git commit …          # skip the staged scan
-SKIP=gitleaks-push git push …       # skip the push scan
-git commit --no-verify              # skip ALL git hooks (the push gate still catches it)
+GITLEAKS_SKIP=1 git commit …        # skip the staged scan
+GITLEAKS_SKIP=1 git push …          # skip the push scan
+git commit --no-verify              # skip ALL git hooks (the push scan still catches it later)
+SKIP=gitleaks-push git push …       # if you wired the scripts through pre-commit
 ```
 
 `--no-verify` does **not** get past the container gate: that one denies the tool call, and is not a
