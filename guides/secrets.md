@@ -23,7 +23,7 @@ cp .env.schema.example ~/.config/harnessed/.env.schema
 # 2. Edit the op:// refs to match your 1Password vault items.
 #    Example (Private vault, items named "Snyk" and "SocketDev", field "credential"):
 #       SNYK_TOKEN=op(op://Private/Snyk/credential)
-#       SOCKET_SECURITY_API_KEY=op(op://Private/SocketDev/credential)
+#       SOCKET_CLI_API_TOKEN=op(op://Private/SocketDev/credential)
 $EDITOR ~/.config/harnessed/.env.schema
 
 # 3. Launch any stack. Resolved secrets reach the pod as env only.
@@ -107,28 +107,69 @@ Sidecar services (hindsight, openbrain, …) can declare their own schemas at
 `~/.config/<service>/.env.schema` — e.g. `~/.config/hindsight/.env.schema` for the hindsight
 sidecar. The schema syntax is identical; see the `.env.schema.example` header comment.
 
-## Scanner tokens — `harnessed build` never needs one
+## Scanner tokens — the build stays credential-free; `rescan` does the credentialed scan
 
-**`harnessed build` never invokes varlock and never touches secrets, full stop** — even when
-`~/.config/harnessed/.env.schema` exists and declares `SNYK_TOKEN`. This is deliberate: building a
-stack (and verifying every recipe's skills/commands/rules/MCP servers installed correctly) must
-always succeed with zero credentials, so recipe verification never depends on 1Password, a service
-account token, or anything else being available or authorized. `_build_derived_image` issues a
-plain `podman build` unconditionally.
+harnessed ships four supply-chain scanners. Two are credential-free, two are token-gated:
 
-The derived image's final layer still runs the **advisory** in-image scan (snyk + osv-scanner +
-pip-audit) as part of every build — it just never gets a real `SNYK_TOKEN`, so snyk warn-skips
-(`snyk skipped (no SNYK_TOKEN build secret)`) while osv-scanner and pip-audit still run
-credential-free. That's correct, expected, non-interactive behavior, not a degraded state to fix.
+| Scanner | Token | During `build` | During `rescan` |
+|---|---|---|---|
+| osv-scanner | — | ✅ | ✅ |
+| pip-audit | — | ✅ | ✅ |
+| **snyk** | `SNYK_TOKEN` | ❌ never | ✅ |
+| **socket** | `SOCKET_CLI_API_TOKEN` | ❌ never | ✅ |
 
-**A real, credentialed scan is a separate, explicit step:** `harnessed rescan` re-scans
-already-built images online. If you want `SNYK_TOKEN` available for that, resolve it yourself
-before running it — e.g. `varlock run -p ~/.config/harnessed/.env.schema -- harnessed rescan`, or
-export `SNYK_TOKEN`/`OP_SERVICE_ACCOUNT_TOKEN` in your shell first. `harnessed` does not do that
-resolution on your behalf for `rescan` any more than it does for `build`.
+**`harnessed build` never invokes varlock and never touches secrets, full stop.** Building a stack
+(and verifying every recipe's skills/commands/rules/MCP servers installed correctly) must always
+succeed with zero credentials, so recipe verification never depends on 1Password being available or
+authorized. `_build_derived_image` issues a plain `podman build` unconditionally.
 
-Get a **Snyk** token at <https://app.snyk.io/account/personal-access-tokens> (Account settings →
-Personal Access Tokens → Generate).
+So the build's own in-image scan layer prints, every time:
+
+```
+  · snyk: skipped (no SNYK_TOKEN — credentialed scan runs in `harnessed rescan`)
+  · socket: skipped (no SOCKET_CLI_API_TOKEN — credentialed scan runs in `harnessed rescan`)
+```
+
+That is correct, expected behavior — not a degraded state to fix.
+
+### The credentialed scan
+
+`harnessed rescan` resolves your tokens **on the host** from `~/.config/harnessed/.env.schema` (via
+varlock) — or a bare `~/.config/harnessed/.env` — and injects them into a throwaway container from
+the image as a mode-0600 `--env-file`, which is unlinked afterwards. varlock never runs in-container
+(1Password app-auth binds the grant to the calling *host* application; see "How resolution works").
+
+```bash
+harnessed rescan harnessed-claude-mystack:latest   # one image
+harnessed rescan                                   # every harnessed-labelled image
+```
+
+**`harnessed build` runs this for you** against the image it just built, right after a successful
+build — so a normal build *does* get a full snyk + socket scan, just as a separate credentialed pass
+rather than inside the image layer. `--no-security-scans` skips it. It is advisory: it reports
+posture and never fails the build.
+
+### Declaring the tokens
+
+```bash
+# ~/.config/harnessed/.env.schema
+SNYK_TOKEN=op(op://Private/Snyk/credential)
+SOCKET_CLI_API_TOKEN=op(op://Private/SocketDev/credential)
+```
+
+- **Snyk** token: <https://app.snyk.io/account/personal-access-tokens> (Account settings → Personal
+  Access Tokens → Generate).
+- **Socket** token: <https://socket.dev/dashboard/settings/api-tokens> — needs the `full-scans:create`
+  and `packages:list` permissions.
+- `SOCKET_SECURITY_API_KEY` (the name Socket's GitHub Action uses, and what earlier versions of this
+  guide told you to declare) is still accepted as an alias, but `SOCKET_CLI_API_TOKEN` is canonical
+  and wins when both are set.
+- You do **not** need `SOCKET_CLI_ORG_SLUG`: the scan derives your org from the token. Set it only to
+  pin a specific org when the token can see more than one.
+
+Socket has no offline mode — it uploads a synthesized manifest of the installed tree, so each scanned
+tree costs **1 Socket quota unit**. Scans are created with `--tmp`, which keeps them off your org's
+alerts page.
 
 ## Verification
 
