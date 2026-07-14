@@ -57,6 +57,9 @@ skills:                         # standalone skill dirs shipped by this recipe
   - path: skills/<skill-name>   # relative to the recipe dir; leaf name = harness-native target
 commands:                       # same shape as skills
   - path: commands/<cmd-name>
+rules:                          # instruction files — a FILE *or* a dir (unlike skills/commands)
+  - path: rules/<rule>.md       # flat file → .claude/rules/<rule>.md
+  - path: rules/<rule>          # dir       → .claude/rules/<rule>/… (see "Rules shape" below)
 
 # --- Persistence layer (optional) ---
 persist:                        # list of entries; each declares scope + location for one data item
@@ -114,6 +117,33 @@ If a recipe needs to install tooling into the stack image, it ships a `Dockerfil
 `recipe.yaml`. The assembler concatenates the Dockerfile bodies of all recipes in the stack's recipe
 order, prepends `FROM harnessed-${HARNESS}:latest`, and builds the derived `harnessed-<stack>`
 image from the result. See "Worked example 3" for the full pattern.
+
+### Rules shape (`rules:`) — flat *or* nested; both are loaded
+
+`rules:` is the one file-extension field whose `path` may be a **file** as well as a directory
+(`synclinks.py` `_register(..., allow_file=True)`; a file is `copy2`'d, a dir is `copytree`'d).
+Both shapes reach the profile, and — the part that is easy to doubt — **both are actually read**:
+
+| Recipe ships | Lands in the profile as | Loaded by Claude Code? |
+|---|---|---|
+| `rules/my-rule.md` | `.claude/rules/my-rule.md` | yes |
+| `rules/my-rule/RULE.md` | `.claude/rules/my-rule/RULE.md` | yes — discovery recurses |
+
+Claude Code's memory docs are explicit: *"All `.md` files are discovered recursively, so you can
+organize rules into subdirectories."* Any `.md` filename works — `RULE.md` is not special. So a
+nested rule is **not** silently inert, and the directory-shaped rules in `catalog/recipes/agent-carnet`
+and `catalog/recipes/mikes-universal-setup` are delivered and fired like any other.
+
+Prefer the **flat** shape — it is the shape Claude Code's own docs use, and it reads more obviously.
+Reach for the directory shape only when you want to co-locate supporting files with the rule.
+
+Two related behaviors worth knowing, both from the same docs:
+
+- A rule with no `paths:` frontmatter loads **at launch**, with the same priority as `.claude/CLAUDE.md`.
+  Adding `paths: ["src/**/*.ts"]` scopes it so it only enters context when Claude touches matching files.
+- `.claude/rules/` **resolves symlinks** (circular links are handled). harnessed's fan-out copies
+  rather than links, so this does not affect recipes today — but it means a hand-linked rule in a
+  local-overlay profile works too.
 
 ### Persistence (`persist:`)
 
