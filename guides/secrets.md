@@ -8,10 +8,17 @@ see [docs/harnessed-design.md §16](../harnessed-design.md#16-proposed-secrets--
 ## What this does
 
 With a `.env.schema` present, secrets resolve from 1Password via [varlock](https://varlock.dev)
-and reach the pod members as **environment variables only** — never written to a profile, a
+and reach the agent as **environment variables only** — never written to a profile, a
 container image layer, or a repo file. Absent the schema, `harnessed` is bit-for-bit today's
 behavior: varlock is never invoked, no `op` call, no env mutation. The opt-in switch is a
 single filesystem test.
+
+**Both execution modes resolve the same schema**, differing only in how the values are delivered:
+
+| Mode | Delivery | On disk? |
+|---|---|---|
+| `harnessed launch` (container) | a mode-0600 temp `--env-file`, spread into both pod members + the sidecar, unlinked after launch | yes, briefly — podman needs a file |
+| `harnessed host-run` (host-native) | set directly in the launcher's `os.environ`, inherited by the exec'd agent | **never** |
 
 ## Quickstart
 
@@ -49,16 +56,29 @@ the `op` app-auth transport.)
    absent; with no schema, `varlock` is never invoked). It then layers **per-project** env on
    top (see "Per-project env" below) — the steps here describe the global schema; a project
    schema resolves identically, just rooted at the project directory.
-2. It runs `varlock load --format env` **on the host**, in the schema's directory. The first
+2. It runs `varlock load --format json` **on the host**, in the schema's directory. The first
    run prompts the 1Password desktop app to **Authorize** your terminal for CLI access —
    approve it once and the grant persists.
-3. The resolved dotenv is captured into a **mode-0600 temp `--env-file`** under `$TMPDIR`.
+3. The resolved values are captured into a **mode-0600 temp `--env-file`** under `$TMPDIR`.
 4. That `--env-file` is spread into the launched container(s) — **both pod members** and the
    **sidecar** (`svc up`) — so resolved secrets reach the container as **env only**, never a
    profile, image layer, or repo file (T-05-05). This is launch-time only — `harnessed build`
    never touches secrets or invokes varlock at all (see "Scanner tokens" below for the separate,
    explicit path to a credentialed supply-chain scan).
 5. The temp file is **unlinked** after launch (T-05-06).
+
+Steps 3–5 are the *container* delivery. Under `harnessed host-run` there is no pod to hand a
+file to — `os.environ` is the box — so the resolved map is applied to the launcher's own
+environment and inherited by the agent it exec's. **No temp file is created at all**, which is
+strictly tighter than the container path: nothing to unlink, nothing to leak if the launch dies.
+
+Two precedence rules apply on the host path:
+
+- A recipe's `env:` declaration **beats** a resolved secret of the same name — mirroring
+  `podman run -e` beating `--env-file` in container mode.
+- A resolved secret **beats** a value already exported in your shell. The schema is the declared
+  source of truth; a stale `export SNYK_TOKEN=…` silently winning is the failure mode hardest to
+  spot from inside a session.
 
 This needs `varlock` on the host (`npm i -g varlock`); `op` (already on most 1Password hosts) is
 driven by varlock via app-auth. The "podman-only host" invariant still holds for the
@@ -69,8 +89,9 @@ fall back to the headless path below.
 
 Beyond the user-global `~/.config/harnessed/.env.schema`, the launcher also discovers env from
 the **project directory** you launch in, and layers it **on top of** the global schema. Both
-sources reach the pod; on a key collision, **the project value wins** (podman applies multiple
-`--env-file` flags last-wins, and the launcher orders them `[global, project]`).
+sources reach the agent; on a key collision, **the project value wins** (podman applies multiple
+`--env-file` flags last-wins, and the launcher orders them `[global, project]`; `host-run` merges
+the two maps in the same order). This is identical in both modes.
 
 Two per-project cases, checked in order:
 
@@ -86,6 +107,8 @@ Notes:
   `varlock` on PATH nor any 1Password backend. Values are read literally (quotes stripped);
   there is no variable interpolation or `op://` resolution on this path.
 - With no global schema and no project env, `harnessed` is bit-for-bit today's behavior.
+- The temp-file wording in the table above describes container delivery. `host-run` selects the
+  same sources in the same order and applies the merged result in-process — no temp file.
 
 ## Headless / CI fallback (`OP_SERVICE_ACCOUNT_TOKEN`)
 
@@ -173,7 +196,9 @@ alerts page.
 
 ## Verification
 
-After launching with a schema present, confirm secrets reached the pod **and** did not leak:
+After launching with a schema present, confirm secrets reached the agent **and** did not leak.
+
+Container (`harnessed launch`):
 
 ```bash
 # 1. The value reached the pod env (replace <instance> + <KEY> with your own):
@@ -190,11 +215,24 @@ podman history harnessed-base:latest | grep -i snyk    # expected: no matches
 ls /tmp/harnessed-env.* 2>/dev/null    # expected: no matches (unlinked post-launch)
 ```
 
-If `podman exec … env | grep <KEY>` returns nothing but you expected it to, check that:
+Host-native (`harnessed host-run`) — ask the agent's own shell, since there is no container to
+exec into:
+
+```bash
+# 1. The value reached the agent process (from inside the session):
+echo "${SNYK_TOKEN:+set}"    # expected: set
+
+# 2. No temp env-file was ever created on this path:
+ls /tmp/harnessed-env.* 2>/dev/null    # expected: no matches, during AND after the launch
+```
+
+If the value is missing where you expected it, check that:
 - `~/.config/harnessed/.env.schema` exists and has a non-`@optional` entry for `<KEY>`.
 - The 1Password desktop app is running and unlocked (the agent socket must be live for
   app-auth), OR `OP_SERVICE_ACCOUNT_TOKEN` is set in the launcher env.
 - The `op(op://Vault/Item/field)` ref points at a real vault item.
+- No recipe in the stack declares the same key in its `env:` — a recipe declaration wins over a
+  resolved secret in both modes, so the value you see may be the recipe's, not the schema's.
 
 ## See also
 
