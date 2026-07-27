@@ -2,9 +2,9 @@
 
 **Status:** research / needs follow-up (one real ambiguity not resolved on this pass)
 **Date:** 2026-07-03
-**Companions:** [home-folder-claude-requirements.md](home-folder-claude-requirements.md),
-[home-folder-omp-requirements.md](home-folder-omp-requirements.md),
-[home-folder-codex-requirements.md](home-folder-codex-requirements.md)
+**Companions:** [home-folder-claude-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-claude-requirements),
+[home-folder-omp-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-omp-requirements),
+[home-folder-codex-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-codex-requirements)
 **Governing principle:** containerize the *configuration*, not the *storage* — same as the
 companion docs.
 **Decision (partial):** opencode's *active* session/message storage is relational

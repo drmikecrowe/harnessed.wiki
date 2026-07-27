@@ -6,11 +6,11 @@
 implementation reference until the last phase ships, then the governing-principle section and
 harness-comparison table below should move to `docs/harnessed-design.md`.
 **Date:** 2026-07-02 (governing principle + omp correction added 2026-07-03)
-**Companions:** [harness-rules-directory-support.md](../research/harness-rules-directory-support.md)
+**Companions:** [harness-rules-directory-support.md](https://github.com/drmikecrowe/harnessed/wiki/harness-rules-directory-support)
 (per-harness native `.agents/rules/`-equivalent research), `docs/guides/recipe-authoring.md` (the
 `rules:` field), `src/harnessed/synclinks.py` (current fan-out mechanism),
-[home-folder-codex-requirements.md](../research/home-folder-codex-requirements.md) and
-[home-folder-opencode-requirements.md](../research/home-folder-opencode-requirements.md) (2026-07-03
+[home-folder-codex-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-codex-requirements) and
+[home-folder-opencode-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-opencode-requirements) (2026-07-03
 — the history-surfacing research this spec's "don't confuse config with storage" principle depends
 on for two more harnesses).
 

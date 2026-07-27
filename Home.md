@@ -2,8 +2,9 @@
 
 **harnessed** is a host-native Python CLI that assembles and launches AI-agent container stacks from
 declarative recipe/agent/service/stack YAML. This wiki holds the project's guides, design docs, and
-planning notes — it's mirrored into the [main repo](https://github.com/drmikecrowe/harnessed) as the
-`docs/` git submodule.
+planning notes. In a [main repo](https://github.com/drmikecrowe/harnessed) checkout it appears as
+`docs/` — an *unpinned live clone* of this wiki, gitignored rather than a submodule, so there is no
+pinned commit and no pointer-bump PR. Refresh it with `git -C docs pull`.
 
 ## Start here
 
@@ -19,14 +20,20 @@ planning notes — it's mirrored into the [main repo](https://github.com/drmikec
 
 ## Guides (how-to)
 
-- [Recipe authoring](guides/recipe-authoring.md)
-- [Service authoring](guides/service-authoring.md)
-- [Stacks](guides/stacks.md)
-- [Secrets (varlock + 1Password)](guides/secrets.md)
-- [AWS SSO credentials in containers](guides/aws-sso.md)
-- [Egress firewall & exposing services](guides/egress.md)
-- [Container filesystem layout](guides/container-filesystem.md)
-- [Troubleshooting](guides/troubleshooting.md)
+- [Recipe authoring](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring)
+- [Service authoring](https://github.com/drmikecrowe/harnessed/wiki/service-authoring)
+- [Stacks](https://github.com/drmikecrowe/harnessed/wiki/stacks)
+- [Extending stacks (proposed)](https://github.com/drmikecrowe/harnessed/wiki/extending-stacks)
+- [Recipe catalog](https://github.com/drmikecrowe/harnessed/wiki/recipe-catalog)
+- [System prompt & rules (proposed)](https://github.com/drmikecrowe/harnessed/wiki/system-prompt)
+- [Secrets (varlock + 1Password)](https://github.com/drmikecrowe/harnessed/wiki/secrets)
+- [Beads (issue tracking)](https://github.com/drmikecrowe/harnessed/wiki/beads)
+- [AWS SSO credentials in containers](https://github.com/drmikecrowe/harnessed/wiki/aws-sso)
+- [Pulumi (host login forwarding)](https://github.com/drmikecrowe/harnessed/wiki/pulumi)
+- [Egress firewall & exposing services](https://github.com/drmikecrowe/harnessed/wiki/egress)
+- [Container filesystem layout](https://github.com/drmikecrowe/harnessed/wiki/container-filesystem)
+- [Git hooks](https://github.com/drmikecrowe/harnessed/wiki/git-hooks)
+- [Troubleshooting](https://github.com/drmikecrowe/harnessed/wiki/troubleshooting)
 
 ## Codebase map
 
@@ -43,10 +50,12 @@ reference. Regenerate periodically rather than hand-editing.
 
 ## Planning & roadmap
 
-- **[ROADMAP](ROADMAP.md)** — the living status/decision-history doc: what shipped, why work was
+- **[ROADMAP](https://github.com/drmikecrowe/harnessed/wiki/ROADMAP)** — the living status/decision-history doc: what shipped, why work was
   sequenced this way, open decisions. Ranked open work itself now lives in `bd` (this project's
   issue tracker) — see `bd ready` / `bd list --status=open`, not a markdown list here.
-- [done/](done/) — closed-out planning docs kept for audit trail.
+- `done/` — closed-out planning docs kept for an audit trail. The wiki has no directory listing;
+  each is its own page (e.g.
+  [2026-06-29-startup-hooks](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-startup-hooks)).
 
 ## Research & prompts
 
@@ -59,6 +68,12 @@ reference. Regenerate periodically rather than hand-editing.
 
 ## Editing this wiki
 
-This content is mirrored from the `harnessed` repo's `docs/` submodule. Edit here (via the wiki UI or by
-cloning `git@github.com:drmikecrowe/harnessed.wiki.git`), then bump the submodule pointer in the main
-repo to pick up changes there.
+This wiki *is* the source. Edit it via the wiki UI, or by cloning
+`git@github.com:drmikecrowe/harnessed.wiki.git` (which is exactly what a main-repo checkout's `docs/`
+already is) and pushing. There is no submodule pointer to bump — a main-repo checkout picks changes
+up with `git -C docs pull`.
+
+The wiki publishes pages under a **flat** namespace: `guides/beads.md` on disk is served at
+`/wiki/beads`, so a relative link like `guides/beads.md` breaks once rendered here. Run
+`mise run docs` in the main repo to rewrite links to their absolute form and to check this page's
+guide list against the files on disk.

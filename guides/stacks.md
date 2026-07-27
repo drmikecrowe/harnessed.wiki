@@ -6,7 +6,7 @@ container + hatago + any declared services — composed at runtime, not baked at
 can't union sibling systems; design §3, §6).
 
 For the *why* (why one harness per stack, the runtime-pod model), read
-[docs/harnessed-design.md §2 & §12](../harnessed-design.md). This guide shows the *how* with worked
+[docs/harnessed-design.md §2 & §12](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design). This guide shows the *how* with worked
 examples from this repo's `catalog/stacks/`.
 
 ## What a stack is
@@ -24,7 +24,7 @@ Recipes are resolved **ahead of time** into a committed profile plus pinned imag
 
 ## The `stack.yaml` schema
 
-The typed model lives in [`src/harnessed/schema.py`](../../src/harnessed/schema.py) (`Stack`).
+The typed model lives in [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) (`Stack`).
 Key fields:
 
 ```yaml
@@ -97,7 +97,7 @@ services: [ping]
   (`ensure_service_up`) if it isn't already running. The service is a standalone container (own
   image + volume), **not** a pod member; its lifecycle is independent of any instance.
 
-Authoring the sidecar itself is covered in the [service-authoring guide](service-authoring.md).
+Authoring the sidecar itself is covered in the [service-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/service-authoring).
 
 > Other stacks in this repo follow the same shape: [`catalog/stacks/claude_gstack_ping_time_greet`](../../catalog/stacks/claude_gstack_ping_time_greet/stack.yaml)
 > (three recipes on claude — proves multi-recipe composition) and [`catalog/stacks/omp_gstack_ping_time_greet`](../../catalog/stacks/omp_gstack_ping_time_greet/stack.yaml)
@@ -135,11 +135,11 @@ and the recipes after.
 
 State persists by default: an instance writes `projects/` + `history.jsonl` to a
 harnessed-owned host dir with a legible project slug (STA-02). `--fresh` is the throwaway path. See
-the [troubleshooting guide](troubleshooting.md) for the state-dir layout and `--fresh` semantics.
+the [troubleshooting guide](https://github.com/drmikecrowe/harnessed/wiki/troubleshooting) for the state-dir layout and `--fresh` semantics.
 
 ## See also
 
-- [docs/harnessed-design.md §2 & §12](../harnessed-design.md) — the *why* (the stack model, the stack manifest, state).
-- [Recipe-authoring guide](recipe-authoring.md) — author the recipes a stack composes.
-- [Service-authoring guide](service-authoring.md) — author the sidecars a stack attaches.
-- [`src/harnessed/schema.py`](../../src/harnessed/schema.py) — the typed `Stack` model.
+- [docs/harnessed-design.md §2 & §12](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* (the stack model, the stack manifest, state).
+- [Recipe-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — author the recipes a stack composes.
+- [Service-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/service-authoring) — author the sidecars a stack attaches.
+- [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) — the typed `Stack` model.

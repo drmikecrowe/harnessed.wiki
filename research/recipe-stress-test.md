@@ -6,12 +6,12 @@
 > `harnesses:` field (removed — recipes are harness-independent), `FROM harnessed-claude:latest` and
 > `ARG HARNESS=` in recipe Dockerfiles (forbidden — the assembler prepends them), `expect.tools:`
 > (not a real kind — it's `skills`/`commands`/`plugins`/`mcp`), and `recipes/` paths (now
-> `catalog/recipes/`). For current syntax see [recipe-authoring.md](../guides/recipe-authoring.md).
+> `catalog/recipes/`). For current syntax see [recipe-authoring.md](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring).
 >
 > **What's still valuable:** the classification matrix, per-package install commands / data models,
 > the Architecture Gaps, and the Considerations. The gaps were re-audited against the live code on
 > 2026-06-27 — the confirmed ones (settings.json merge, persistent data folders, multi-container
-> services) are tracked in [ROADMAP.md](../ROADMAP.md); the rest closed as not-gaps.
+> services) are tracked in [ROADMAP.md](https://github.com/drmikecrowe/harnessed/wiki/ROADMAP); the rest closed as not-gaps.
 >
 > **Status (2026-07-05):** this is reference material now, not a to-do list — its remaining open
 > item (GAP 7) is tracked as a bd issue (`main-9cf`), same as everything else formerly living under

@@ -2,7 +2,7 @@
 
 **Status:** research — **superseded by a later, deliberate reversal; see update below**
 **Date:** 2026-06-22 (original research); reconciled 2026-07-03
-**Companion to:** [home-folder-claude-requirements.md](home-folder-claude-requirements.md)
+**Companion to:** [home-folder-claude-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-claude-requirements)
 
 > **2026-07-03 update — this doc's original recommendation was NOT what shipped, on purpose.**
 > The original decision below (export-not-mount, never touch `agent.db`) was superseded by
@@ -10,7 +10,7 @@
 > `~/.omp/agent` directory, `agent.db` included. That code's own comment states the rationale
 > directly: *"the user runs these containers as their primary omp — the host is not a separate
 > source of truth."* Read against the governing principle established in
-> [cross-harness-identity-and-rules.md](cross-harness-identity-and-rules.md)
+> [cross-harness-identity-and-rules.md](https://github.com/drmikecrowe/harnessed/wiki/cross-harness-identity-and-rules)
 > — containerize the *configuration*, not the *storage* — the shipped full-share is **correct**,
 > not a regression from this doc's original caution. Full host-state sharing is what guarantees
 > conversations/usage/sessions stay coherent across every omp-harness stack *and* native host omp,

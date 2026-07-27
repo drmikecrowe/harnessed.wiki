@@ -2,12 +2,12 @@
 
 **Status:** research / decided
 **Date:** 2026-07-03
-**Companions:** [home-folder-claude-requirements.md](home-folder-claude-requirements.md),
-[home-folder-omp-requirements.md](home-folder-omp-requirements.md)
+**Companions:** [home-folder-claude-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-claude-requirements),
+[home-folder-omp-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-omp-requirements)
 **Governing principle:** containerize the *configuration*, not the *storage* — conversations,
 usage, and resume state must persist to the host and stay coherent regardless of which harnessed
 stack (tool configuration) launched the session. See
-[cross-harness-identity-and-rules.md](cross-harness-identity-and-rules.md).
+[cross-harness-identity-and-rules.md](https://github.com/drmikecrowe/harnessed/wiki/cross-harness-identity-and-rules).
 **Decision:** Surface the date-keyed `sessions/YYYY/MM/DD/rollout-*.jsonl` tree whole (collision-free,
 like Claude's UUID-keyed dirs). The `threads` table in `state_5.sqlite` is **load-bearing** (non-empty,
 used for resume/listing) — unlike omp's empty `threads` table, this needs a guarded, `cwd`-filtered

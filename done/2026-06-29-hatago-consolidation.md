@@ -1,7 +1,7 @@
 # hatago consolidation — merge the MCP hub into the harness container
 
 **Status:** design / decision requested. Supersedes **Part 1 + Part 2** of
-[2026-06-29-stdio-child-project-access.md](2026-06-29-stdio-child-project-access.md) and unblocks
+[2026-06-29-stdio-child-project-access.md](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-stdio-child-project-access) and unblocks
 **codebase-memory-mcp, serena, tokensave** without that feature. Surfaced by the `codebase-memory-mcp`
 recipe plan: a stdio MCP server that indexes the project is blocked today because hatago's separate
 container has no project mount. The separation is the cause.
@@ -15,7 +15,7 @@ member and becomes an in-process capability of the harness image.
 ## Why now — the separation rationale has eroded
 
 The design placed hatago in its own container "to keep `npx`/`uvx` out of the harness container"
-([docs/harnessed-design.md:520-521](../harnessed-design.md)): MCP server runtimes (node, python,
+([docs/harnessed-design.md:520-521](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design)): MCP server runtimes (node, python,
 the stdio servers) were to live only in the hatago image, keeping the harness image lean.
 
 That justification no longer holds. `catalog/base/Dockerfile.harnessed-base` — which **every** harness
@@ -35,8 +35,8 @@ What the separate hatago container actually buys, today:
 The costs of separation are concrete and compounding:
 
 - **Blocks 3 recipes** (serena, codebase-memory-mcp, tokensave) behind a two-part core change
-  ([2026-06-29-stdio-child-project-access.md](2026-06-29-stdio-child-project-access.md)).
-- **Makes Apple `container` infeasible** ([docs/harnessed-design.md:38](../harnessed-design.md)) — it has
+  ([2026-06-29-stdio-child-project-access.md](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-stdio-child-project-access)).
+- **Makes Apple `container` infeasible** ([docs/harnessed-design.md:38](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design)) — it has
   no shared-netns equivalent (one VM+IP per container). With hatago in-container, `.mcp.json`'s
   `http://localhost:3535/mcp` is same-container localhost — no shared netns needed at all.
 - **Forces the docker-vs-podman shared-netns abstraction** (`--pod` vs `--network=container:`,
@@ -71,7 +71,7 @@ The costs of separation are concrete and compounding:
 ### The stdio-child gap dissolves
 
 The entire gap documented in
-[2026-06-29-stdio-child-project-access.md](2026-06-29-stdio-child-project-access.md) **disappears**:
+[2026-06-29-stdio-child-project-access.md](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-stdio-child-project-access) **disappears**:
 
 - **Part 1 (mount the project into hatago):** moot — there is no separate hatago container; a stdio child
   spawned in-container sees the project bind-mount (`CONTAINER_HOME/<relpath>`, `paths.py:146-148`) by
@@ -81,7 +81,7 @@ The entire gap documented in
   just installs its binary via the recipe Dockerfile (exactly like any recipe today) and hatago spawns it
   in-container. No new image tier.
 - `emit.write_baked_manifest` (`emit.py:242-259`) is dead documentation ("nothing reads it",
-  [the todo](2026-06-29-stdio-child-project-access.md) confirms). **Delete it** with the consolidation.
+  [the todo](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-stdio-child-project-access) confirms). **Delete it** with the consolidation.
 
 Net: `codebase-memory-mcp`, `serena`, `tokensave` become ordinary stdio-child recipes — `command:` +
 recipe Dockerfile — with no feature dependency. The earlier recipe drafts that worked around the gap by
@@ -93,9 +93,9 @@ wrapping, `emit.py:160-171`, solely to route around the missing mount).
 Today a stdio child runs **inside the hatago container**, which mounts only `hatago.config.json:ro`
 (`launcher.py:854`). It cannot read auth. The harness container mounts, per harness:
 
-- claude — `~/.claude/.credentials.json` (ro) ([design §4b](../harnessed-design.md))
-- omp — `~/.omp/agent` (rw) ([design §4c](../harnessed-design.md))
-- SSH agent socket ([design §4a](../harnessed-design.md))
+- claude — `~/.claude/.credentials.json` (ro) ([design §4b](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design))
+- omp — `~/.omp/agent` (rw) ([design §4c](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design))
+- SSH agent socket ([design §4a](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design))
 - profile files (`.mcp.json`, `settings.json`, ro)
 
 After consolidation, a stdio child runs in the harness container and can `open()` these.
@@ -133,7 +133,7 @@ container. That is a separate, later decision — not a blocker for this consoli
 3. **Teach `_idle` to ignore the hatago process** — a real interaction (see Risks). Without this, every
    instance looks active (hatago always running) and `harnessed prune` never fires.
 4. **Delete** `Dockerfile.hatago`, `_HATAGO_IMAGE`, `write_baked_manifest`, the `baked-servers.json`
-   artifact, and **close** [2026-06-29-stdio-child-project-access.md](2026-06-29-stdio-child-project-access.md).
+   artifact, and **close** [2026-06-29-stdio-child-project-access.md](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-stdio-child-project-access).
 5. **Relocate the `time` recipe's bake** (currently in `Dockerfile.hatago:37-39`) — into the base image or
    a `time` recipe Dockerfile, so `mcp-server-time` is still resolvable offline at run time.
 6. **Re-verify** `harnessed test` against an existing stack (the capability oracle probes MCP through the

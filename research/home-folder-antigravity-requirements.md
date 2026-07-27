@@ -2,8 +2,8 @@
 
 **Status:** research / decided
 **Date:** 2026-06-22
-**Companions:** [home-folder-claude-requirements.md](home-folder-claude-requirements.md),
-[home-folder-omp-requirements.md](home-folder-omp-requirements.md)
+**Companions:** [home-folder-claude-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-claude-requirements),
+[home-folder-omp-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-omp-requirements)
 **Investigated on:** `osmc` (antigravity runs there as **root**, workspace `/root`).
 **Decision:** Surface the per-conversation file stores under `~/.gemini/antigravity-cli/`
 (`conversations/`, `brain/`, `implicit/`) plus the global `history.jsonl` and the `cache/` index.

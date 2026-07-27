@@ -3,7 +3,7 @@
 `harnessed` works fully without any secrets backend. This guide is for operators who
 *want* 1Password-backed secrets resolved into their stacks at launch — opt-in, env-only,
 never baked into an image or committed file. For the *why* (threat model, design rationale),
-see [docs/harnessed-design.md §16](../harnessed-design.md#16-proposed-secrets--varlock--1password-optional).
+see [docs/harnessed-design.md §16](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design#16-proposed-secrets--varlock--1password-optional).
 
 ## What this does
 
@@ -236,6 +236,6 @@ If the value is missing where you expected it, check that:
 
 ## See also
 
-- [docs/harnessed-design.md §16](../harnessed-design.md#16-proposed-secrets--varlock--1password-optional) — the design rationale (the *why*).
-- [docs/harnessed-design.md §7](../harnessed-design.md) — supply-chain scanners + the warn-and-skip contract.
-- [.env.schema.example](../../.env.schema.example) — the canonical schema template.
+- [docs/harnessed-design.md §16](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design#16-proposed-secrets--varlock--1password-optional) — the design rationale (the *why*).
+- [docs/harnessed-design.md §7](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — supply-chain scanners + the warn-and-skip contract.
+- [.env.schema.example](https://github.com/drmikecrowe/harnessed/blob/main/.env.schema.example) — the canonical schema template.

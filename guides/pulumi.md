@@ -60,7 +60,7 @@ This is a real credential handed to the agent, and you should choose it delibera
 
 - The pod can **read `credentials.json`** — a long-lived token with your full Pulumi Cloud rights.
   There is no touch-gate (unlike the 1Password SSH agent) and no short-lived exchange (unlike the
-  [AWS SSO](aws-sso.md) ECS-server path, which hands the pod only temporary STS creds). Pulumi has no
+  [AWS SSO](https://github.com/drmikecrowe/harnessed/wiki/aws-sso) ECS-server path, which hands the pod only temporary STS creds). Pulumi has no
   agent protocol; forwarding the login *is* forwarding the token.
 - The mount is **read-write** and shared with the host: a `pulumi plugin rm` inside the pod removes
   it from your host cache too. That sharing is also the win — no re-downloading providers per pod.
@@ -70,7 +70,7 @@ If that is more trust than you want to extend, use the secret path instead.
 ## Alternative: `PULUMI_ACCESS_TOKEN` as a secret
 
 `PULUMI_ACCESS_TOKEN` **takes precedence over `credentials.json`**, so it composes with (or entirely
-replaces) the mount. Wire it through varlock/1Password — see the [secrets guide](secrets.md):
+replaces) the mount. Wire it through varlock/1Password — see the [secrets guide](https://github.com/drmikecrowe/harnessed/wiki/secrets):
 
 ```bash
 # in ~/.config/harnessed/.env.schema
@@ -83,7 +83,7 @@ Prefer this when:
 - you want a **scoped, short-lived, revocable** token rather than your host's, or
 - you don't want the agent able to read your host credential file at all — in which case also drop
   the `persist:` entry by overriding the recipe in your
-  [user overlay catalog](recipe-catalog.md) (`~/.config/harnessed/catalog`, which wins on clash).
+  [user overlay catalog](https://github.com/drmikecrowe/harnessed/wiki/recipe-catalog) (`~/.config/harnessed/catalog`, which wins on clash).
 
 Either way, nothing is ever baked into the image.
 
@@ -103,8 +103,8 @@ path (`/home/you/.pulumi`, not `~/.pulumi`) and that the host login actually exi
 
 ## See also
 
-- [Container filesystem — persist mounts](container-filesystem.md#persist-mounts-read-write) — the
+- [Container filesystem — persist mounts](https://github.com/drmikecrowe/harnessed/wiki/container-filesystem#persist-mounts-read-write) — the
   scope × location matrix and the allowlist gate
-- [Recipe authoring — `persist:`](recipe-authoring.md#persistence-persist) — the schema
-- [Secrets](secrets.md) — the varlock/1Password path
-- [AWS SSO](aws-sso.md) — the contrasting model: a broker handing out short-lived creds
+- [Recipe authoring — `persist:`](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring#persistence-persist) — the schema
+- [Secrets](https://github.com/drmikecrowe/harnessed/wiki/secrets) — the varlock/1Password path
+- [AWS SSO](https://github.com/drmikecrowe/harnessed/wiki/aws-sso) — the contrasting model: a broker handing out short-lived creds

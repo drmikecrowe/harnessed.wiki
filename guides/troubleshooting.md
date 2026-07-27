@@ -2,14 +2,14 @@
 
 Operational guidance for `harnessed`: podman setup, first-run builds, sessions, secrets, and the
 nightly re-scan timer. For the *why* behind any of this, see
-[docs/harnessed-design.md §15 & §17](../harnessed-design.md); for the secrets workflow specifically,
-see [secrets.md](secrets.md).
+[docs/harnessed-design.md §15 & §17](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design); for the secrets workflow specifically,
+see [secrets.md](https://github.com/drmikecrowe/harnessed/wiki/secrets).
 
 ## podman / rootless setup
 
 `harnessed` is **host-native**: every `podman`/`docker` command runs on the host directly. There is
 **no daemon-in-container, no Docker-out-of-Docker, and no rootless API socket mounted**
-([design §15](../harnessed-design.md)). Assembly (Dockerfile + profile generation) runs in-process
+([design §15](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design)). Assembly (Dockerfile + profile generation) runs in-process
 inside the host Python CLI; the host then runs ordinary `podman build` / `podman run`.
 
 - You do **not** need to `systemctl --user enable --now podman.socket` for harnessed's core flow. The
@@ -21,7 +21,7 @@ inside the host Python CLI; the host then runs ordinary `podman build` / `podman
 ## Container runtimes (podman / Docker / Apple `container`)
 
 `harnessed` is provider-agnostic. The harness stack — the harness container + the hatago hub sharing
-one `localhost:3535` — is expressed per-runtime by [`src/harnessed/launcher.py`](../../src/harnessed/launcher.py):
+one `localhost:3535` — is expressed per-runtime by [`src/harnessed/launcher.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/launcher.py):
 
 - **podman** — a pod (`pod create` + `run --pod`); rootless uid mapping via `--userns=keep-id`.
 - **Docker** — a shared network namespace: hatago runs first, the harness joins it with
@@ -96,7 +96,7 @@ A stack instance authenticates by mounting `~/.claude/.credentials.json` read-on
 
 `harnessed <stack> --fresh` tears down any existing pod/instance for the project, wipes the
 per-instance state dir, and reseeds it from the committed profile — a true clean-room run with no
-state bleed (design §9, [`src/harnessed/launcher.py`](../../src/harnessed/launcher.py)):
+state bleed (design §9, [`src/harnessed/launcher.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/launcher.py)):
 
 ```bash
 harnessed claude_time --fresh      # wipe + reseed, then attach
@@ -125,7 +125,7 @@ manifest opts into a throwaway per-instance volume instead.
 
 A systemd **user** timer re-runs osv-scanner **online** against installed harnessed images so a CVE
 disclosed *after* build still surfaces. The static unit files live at
-[`systemd/harnessed-rescan.{timer,service}`](../../systemd/).
+[`systemd/harnessed-rescan.{timer,service}`](https://github.com/drmikecrowe/harnessed/tree/main/systemd).
 
 > **Prerequisite (Pitfall 5): enable lingering.** Without it the user systemd instance is torn down
 > on logout and the timer **never fires overnight**. This is the single most common "my nightly scan
@@ -171,7 +171,7 @@ knows about CVEs at build time). You can see the contrast directly:
 
 ## Secrets / varlock
 
-The opt-in secrets workflow is documented in **[secrets.md](secrets.md)**. Common issues:
+The opt-in secrets workflow is documented in **[secrets.md](https://github.com/drmikecrowe/harnessed/wiki/secrets)**. Common issues:
 
 - **`op://` refs unresolved / "cannot connect to 1Password app"** — resolution runs `varlock`
   **on the host** (the desktop app authorizes your terminal; an in-container `op` cannot be
@@ -180,7 +180,7 @@ The opt-in secrets workflow is documented in **[secrets.md](secrets.md)**. Commo
   app is running, unlocked, with **Settings → Developer → "Integrate with 1Password CLI"**
   enabled; (3) you **Authorized** your terminal at the 1Password prompt on first use. For
   headless/CI (no desktop app), set a narrowly-scoped `OP_SERVICE_ACCOUNT_TOKEN` instead — see
-  [secrets.md](secrets.md) "Headless / CI fallback".
+  [secrets.md](https://github.com/drmikecrowe/harnessed/wiki/secrets) "Headless / CI fallback".
 - **Resolved value missing from the pod env** — confirm `~/.config/harnessed/.env.schema` exists and
   has a non-`@optional` entry for the key; the schema's `op(op://Vault/Item/field)` ref must point at
   a real vault item.
@@ -211,7 +211,7 @@ compact severity summary in the build log and writes a report.
 
 Hard-won answers from exercising the recipe → `build` → `test` loop end to end. The full
 engineering log (symptom → root cause → fix per issue) is in
-[docs/recipe-build-findings.md](../recipe-build-findings.md).
+[docs/recipe-build-findings.md](https://github.com/drmikecrowe/harnessed/wiki/recipe-build-findings).
 
 - **I edited `src/harnessed/*.py` but `harnessed build` still behaves the old way.** The assembler
   runs in-process on the host, so edits under `src/harnessed/` take effect immediately with no image
@@ -256,7 +256,7 @@ engineering log (symptom → root cause → fix per issue) is in
 
 ## See also
 
-- [docs/recipe-build-findings.md](../recipe-build-findings.md) — the engineering findings log behind this FAQ.
-- [docs/harnessed-design.md §15 & §17](../harnessed-design.md) — the *why* (host-native execution, docs cadence).
-- [secrets.md](secrets.md) — the opt-in varlock + 1Password workflow.
-- [README.md](../../README.md) — the command surface and quickstart.
+- [docs/recipe-build-findings.md](https://github.com/drmikecrowe/harnessed/wiki/recipe-build-findings) — the engineering findings log behind this FAQ.
+- [docs/harnessed-design.md §15 & §17](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* (host-native execution, docs cadence).
+- [secrets.md](https://github.com/drmikecrowe/harnessed/wiki/secrets) — the opt-in varlock + 1Password workflow.
+- [README.md](https://github.com/drmikecrowe/harnessed/blob/main/README.md) — the command surface and quickstart.

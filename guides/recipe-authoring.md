@@ -2,11 +2,11 @@
 
 A **recipe** is a hand-authored integration definition for **one** capability bundle (an MCP server,
 a set of skills, a vendored plugin, …). A **stack** composes a harness plus a chosen set of recipes
-([stacks guide](stacks.md)). Recipes are assembled **ahead of time** into a committed, version-
+([stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks)). Recipes are assembled **ahead of time** into a committed, version-
 controlled profile — nothing is resolved at container start (design §5, §11).
 
 For the *why* (why recipes exist, why Claude-canonical is the single format, why pnpm), read
-[docs/harnessed-design.md §5 & §11](../harnessed-design.md). This guide shows the *how* with worked
+[docs/harnessed-design.md §5 & §11](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design). This guide shows the *how* with worked
 examples from this repo's `catalog/recipes/`.
 
 ## What a recipe is
@@ -26,7 +26,7 @@ forward.
 
 ## The `recipe.yaml` schema
 
-The typed model lives in [`src/harnessed/schema.py`](../../src/harnessed/schema.py) (`Recipe`,
+The typed model lives in [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) (`Recipe`,
 `McpServer`, `FileExt`). Key fields:
 
 ```yaml
@@ -106,11 +106,11 @@ Notes:
   where relevant; see [`catalog/recipes/omp/recipe.yaml`](../../catalog/recipes/omp/recipe.yaml) for `extensions`.
 - `egress` opens the container's default-DROP egress firewall for the listed hosts, and `tools`
   installs pinned CLIs with no Dockerfile — together they let a recipe expose a cloud service (e.g.
-  Pulumi) as pure YAML. Full guide: [egress & exposing services](egress.md).
+  Pulumi) as pure YAML. Full guide: [egress & exposing services](https://github.com/drmikecrowe/harnessed/wiki/egress).
 - `hooks` is a TYPED field (GAP 2): `{EventName: [{command, matcher?}]}`, merged by the assembler
   into the profile's `settings.json` using Claude Code's native hook shape. `command` runs INSIDE
   Claude Code's own hook runner every time the event fires (distinct from `init:`, which the launcher
-  sources in the attach shell before the harness starts — see below). See [`catalog/recipes/caveman/recipe.yaml`](../../catalog/recipes/caveman/recipe.yaml)
+  sources in the attach shell before the harness starts — see below). See [`catalog/recipes/caveman/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/caveman/recipe.yaml)
   for a first-run `SessionStart` reminder example.
 
 If a recipe needs to install tooling into the stack image, it ships a `Dockerfile` alongside
@@ -197,14 +197,14 @@ These are different fields that control different things.
   Recipe-level; described here.
 - **`state.session_state` in a stack** — where Claude's *conversation history* (`projects/`,
   `history.jsonl`) lands: `host` (default, shared with `~/.claude` on the host) or `volume`
-  (throwaway, per-instance). See the [stacks guide](stacks.md).
+  (throwaway, per-instance). See the [stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks).
 
 A recipe's `persist:` entries do not affect session history. A stack's `session_state: volume` does
 not affect recipe persist data. They are orthogonal.
 
 #### Worked example
 
-[`catalog/recipes/context-mode/recipe.yaml`](../../catalog/recipes/context-mode/recipe.yaml) is the
+[`catalog/recipes/context-mode/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/context-mode/recipe.yaml) is the
 reference implementation. It ships a skill that writes notes to `~/.context-mode`, and declares that
 directory as `workspace + host` so notes survive `--fresh` relaunches:
 
@@ -330,13 +330,13 @@ declaring the other is enough; you don't need to add `conflicts:` to both sides,
 makes the incompatibility discoverable from either recipe's file.
 
 Worked example: [`catalog/recipes/beads/recipe.yaml`](../../catalog/recipes/beads/recipe.yaml) and
-[`catalog/recipes/agent-carnet/recipe.yaml`](../../catalog/recipes/agent-carnet/recipe.yaml) each
+[`catalog/recipes/agent-carnet/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/agent-carnet/recipe.yaml) each
 declare `conflicts: [agent-carnet]` / `conflicts: [beads]` — both are persistent-memory tools that
 instruct the agent to treat themselves as the sole memory store.
 
 ## Worked example 1: the `time` recipe (stdio MCP + a standalone skill)
 
-[`catalog/recipes/time/recipe.yaml`](../../catalog/recipes/time/recipe.yaml) is the tracer bullet — exactly one
+[`catalog/recipes/time/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/time/recipe.yaml) is the tracer bullet — exactly one
 light stdio MCP server and one standalone skill:
 
 ```yaml
@@ -370,7 +370,7 @@ harnessed test claude_time      # capability report: ✓ time (mcp) connected, �
 
 ## Worked example 2: the `ping` recipe (a service reference, no command)
 
-[`catalog/recipes/ping/recipe.yaml`](../../catalog/recipes/ping/recipe.yaml) is the other MCP shape — a
+[`catalog/recipes/ping/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/ping/recipe.yaml) is the other MCP shape — a
 **network-native** server referenced by service, with no `command`:
 
 ```yaml
@@ -389,8 +389,8 @@ mcp:
   (`http://ping:8080/mcp`). hatago proxies it; the service runs as its own container on the shared
   network (design §3, §9).
 - `transport: http` because the server is already network-native (Streamable HTTP).
-- The sidecar itself is authored under [`catalog/services/ping/`](../../catalog/services/ping/) — see the
-  [service-authoring guide](service-authoring.md).
+- The sidecar itself is authored under [`catalog/services/ping/`](https://github.com/drmikecrowe/harnessed/tree/main/catalog/services/ping) — see the
+  [service-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/service-authoring).
 
 Contrast: `time` (stdio child hatago must bake + spawn) vs `ping` (HTTP sidecar hatago proxies by
 URL). Use stdio for light, dependency-free servers you want baked in; use a service for stateful or
@@ -398,7 +398,7 @@ shared systems that outlive any instance.
 
 ## Worked example 3: a Dockerfile recipe (run the project's own installer)
 
-[`catalog/recipes/gstack/`](../../catalog/recipes/gstack/) installs a third-party skill suite (Garry
+[`catalog/recipes/gstack/`](https://github.com/drmikecrowe/harnessed/tree/main/catalog/recipes/gstack) installs a third-party skill suite (Garry
 Tan's [gstack](https://github.com/garrytan/gstack)) by baking it into the agent image with a
 Dockerfile body — no MCP server, no standalone skill dir.
 
@@ -444,7 +444,7 @@ RUN git init -q ~/.claude/skills/gstack && cd ~/.claude/skills/gstack \
 ```
 
 > This is the core pattern trimmed for clarity. The real
-> [`catalog/recipes/gstack/Dockerfile`](../../catalog/recipes/gstack/Dockerfile) also hands ownership
+> [`catalog/recipes/gstack/Dockerfile`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/gstack/Dockerfile) also hands ownership
 > of the root-created `~/.bun` cache back to `harnessed` before `./setup` and sets a gstack config
 > flag — both gstack-specific. The general lesson: run installers that write into `~` as `harnessed`,
 > and fix up ownership of any caches an earlier `USER root` step created.
@@ -490,7 +490,7 @@ harnessed test  claude_gstack_ping_time_greet   # capability report: ✓ declare
 
 ## Worked example 4: a remote url MCP server (+ a local-overlay stack)
 
-[`catalog/recipes/openbrain-example/recipe.yaml`](../../catalog/recipes/openbrain-example/recipe.yaml)
+[`catalog/recipes/openbrain-example/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/openbrain-example/recipe.yaml)
 is the third MCP shape — a **network-native** server referenced by a **direct URL**, with no
 `command` (it is not a stdio child) and no `service` (it is not a local sidecar). hatago proxies the
 remote server by URL; the harness only ever sees hatago's single endpoint.
@@ -578,11 +578,11 @@ harnessed test  claude_openbrain      # ✓ openbrain (mcp) connected
 | **streamable-http** | a network-native server (your own service, or a remote) | One endpoint, `POST` + optional `GET`/SSE stream. Reference by `url:` or `service:`. |
 | ~~SSE~~ | **deprecated** | SSE is deprecated in the current MCP spec (2025-06-18) and in Claude Code. Use **Streamable HTTP** for new servers. |
 
-See the "What NOT to Use" table in [`CLAUDE.md`](../../CLAUDE.md).
+See the "What NOT to Use" table in [`CLAUDE.md`](https://github.com/drmikecrowe/harnessed/blob/main/CLAUDE.md).
 
 ## Supply-chain rules
 
-Two hard rules, both enforced by the build ([design §7](../harnessed-design.md)):
+Two hard rules, both enforced by the build ([design §7](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design)):
 
 1. **pnpm everywhere (no `npm`/`npx`).** Every JavaScript install — global, per-recipe, hatago's
    bundled servers — uses **pnpm**; `pnpm dlx` replaces `npx`. A managed supply-chain config applies
@@ -596,13 +596,13 @@ Two hard rules, both enforced by the build ([design §7](../harnessed-design.md)
 The derived image's final layer then runs an **advisory** in-image scan over what your recipe
 installed — snyk (token-gated) plus credential-free osv-scanner + pip-audit. It reports a severity
 summary and writes `scan-report.json`; it does **not** fail the build. See the
-[troubleshooting guide](troubleshooting.md) for reading the scan report.
+[troubleshooting guide](https://github.com/drmikecrowe/harnessed/wiki/troubleshooting) for reading the scan report.
 
 **`harnessed build` never needs secrets, ever — this is load-bearing, not incidental.** Even if
 `~/.config/harnessed/.env.schema` declares `SNYK_TOKEN`, the build never invokes varlock or touches
 it; snyk just warn-skips without a token while osv-scanner/pip-audit still run. A real, credentialed
 scan is a deliberately separate step (`harnessed rescan`, run explicitly, secrets resolved by you
-if you want them) — see [the secrets guide](secrets.md#scanner-tokens--harnessed-build-never-needs-one).
+if you want them) — see [the secrets guide](https://github.com/drmikecrowe/harnessed/wiki/secrets#scanner-tokens--harnessed-build-never-needs-one).
 Building and verifying a recipe must never require 1Password, a service-account token, or any other
 credential to be available or authorized.
 
@@ -630,12 +630,12 @@ that's the real bug to fix — not something the fast test suite would ever have
 ## Adding a recipe to a stack
 
 Author `catalog/recipes/<name>/recipe.yaml`, then reference it from a stack's `recipes:` list. See the
-[stacks guide](stacks.md) for composition, scaffolding (`harnessed new`), and the full build → run →
+[stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) for composition, scaffolding (`harnessed new`), and the full build → run →
 test lifecycle.
 
 ## See also
 
-- [docs/harnessed-design.md §5 & §11](../harnessed-design.md) — the *why* (composition unit, recipe schema, dependency model).
-- [Stacks guide](stacks.md) — compose recipes into a stack.
-- [Service-authoring guide](service-authoring.md) — author the `ping`-style sidecar a service-ref recipe points at.
-- [`src/harnessed/schema.py`](../../src/harnessed/schema.py) — the typed `Recipe` / `McpServer` / `FileExt` models.
+- [docs/harnessed-design.md §5 & §11](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* (composition unit, recipe schema, dependency model).
+- [Stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) — compose recipes into a stack.
+- [Service-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/service-authoring) — author the `ping`-style sidecar a service-ref recipe points at.
+- [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) — the typed `Recipe` / `McpServer` / `FileExt` models.

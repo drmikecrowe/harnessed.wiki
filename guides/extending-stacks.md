@@ -115,6 +115,6 @@ stale on the next `harnessed list` / launch and rebuilds — the same as if you 
 
 ## See also
 
-- [Composing stacks](stacks.md) — the stack manifest itself, and the build/run lifecycle.
-- [Recipe authoring](recipe-authoring.md) — recipes and recipe varieties (`<family>/<variety>`).
-- [`src/harnessed/schema.py`](../../src/harnessed/schema.py) — the typed `Stack` model.
+- [Composing stacks](https://github.com/drmikecrowe/harnessed/wiki/stacks) — the stack manifest itself, and the build/run lifecycle.
+- [Recipe authoring](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — recipes and recipe varieties (`<family>/<variety>`).
+- [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) — the typed `Stack` model.

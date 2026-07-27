@@ -5,11 +5,11 @@ recipe. Paste the block below and fill in the brief at the bottom.
 
 - **External LLM (no repo access):** the prompt is self-contained — use it as-is.
 - **An agent that can read this repo:** trim the schema/example blocks and instead say
-  *"Read [`docs/guides/recipe-authoring.md`](../guides/recipe-authoring.md) and the
+  *"Read [`docs/guides/recipe-authoring.md`](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) and the
   `recipes/time` + `recipes/ping` examples,"* then keep only the **Hard rules**,
   **Decision guide**, **Acceptance**, and the brief — the guide is the single source of truth.
 - If the recipe needs a `service:` sidecar, also fold in
-  [`docs/guides/service-authoring.md`](../guides/service-authoring.md); this prompt covers the
+  [`docs/guides/service-authoring.md`](https://github.com/drmikecrowe/harnessed/wiki/service-authoring); this prompt covers the
   recipe file, not the service it points at.
 
 ---

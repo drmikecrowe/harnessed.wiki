@@ -13,7 +13,7 @@ Two invariants govern all mounts:
    secret surface (`.credentials.json`, SSH agent socket, opt-in git credentials) reaches the
    container only at launch time, as a bind-mount or env-file, and only when the host-side file
    exists. `harnessed build` never invokes varlock and never touches any credential at all — see
-   [Secrets guide](secrets.md) for the deliberate separation between build and launch.
+   [Secrets guide](https://github.com/drmikecrowe/harnessed/wiki/secrets) for the deliberate separation between build and launch.
 
 ---
 
@@ -138,7 +138,7 @@ only when the corresponding host file/dir/device exists. All **read-only** unles
 
 Recipe `persist:` entries create bind-mounts that survive `--fresh` restarts. The scope ×
 location axes determine how the host path is constructed. For the full authoring schema
-(field names, VCS control, valid combinations), see [Recipe authoring — persist:](recipe-authoring.md#persist-recipe-declared-persistent-data).
+(field names, VCS control, valid combinations), see [Recipe authoring — persist:](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring#persist-recipe-declared-persistent-data).
 
 ### `scope: workspace`, `location: host` — per-worktree, harnessed-managed
 
@@ -177,7 +177,7 @@ allowlist.
 dotdir mounted this way lands at `/home/you/.foo`, *not* `~/.foo` — a tool that looks under
 `$HOME` will not find it. The launcher exports `HOST_HOME` into the attach shell for exactly
 this case; point the tool at the mirrored path from the recipe's `init:`. The `pulumi` recipe
-is the reference implementation (see the [Pulumi guide](pulumi.md)):
+is the reference implementation (see the [Pulumi guide](https://github.com/drmikecrowe/harnessed/wiki/pulumi)):
 
 ```yaml
 persist:
@@ -202,7 +202,7 @@ project's `.gitignore` idempotently. `vcs: tracked` leaves `.gitignore` untouche
 command is sourced inline in the attach shell before the harness starts, on **every** attach, so it
 must self-gate cheaply (e.g. `bd list >/dev/null 2>&1 || bd init`). There are no per-recipe marker
 files and no transient `podman run --rm`. See
-[recipe authoring — One-time init](recipe-authoring.md#one-time-init-init).
+[recipe authoring — One-time init](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring#one-time-init-init).
 
 ---
 
@@ -216,16 +216,16 @@ files and no transient `podman run --rm`. See
 
 ## See also
 
-- [Recipe authoring](recipe-authoring.md) — `persist:` and `init:` schema reference (field names,
+- [Recipe authoring](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — `persist:` and `init:` schema reference (field names,
   valid scope/location combos, `vcs:`, worked examples)
-- [harnessed-design.md](../harnessed-design.md) — the design rationale behind the mount model
+- [harnessed-design.md](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the design rationale behind the mount model
   (profile-ahead-of-time, path mirroring, no-host-defaults invariant, secrets threat model)
-- [research/home-folder-claude-requirements.md](../research/home-folder-claude-requirements.md) —
+- [research/home-folder-claude-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-claude-requirements) —
   why the specific `.claude/` subpaths are forwarded from the host (and which are intentionally
   excluded)
-- [Stacks](stacks.md) — `state.session_state` in `stack.yaml` is a **different, stack-level**
+- [Stacks](https://github.com/drmikecrowe/harnessed/wiki/stacks) — `state.session_state` in `stack.yaml` is a **different, stack-level**
   mechanism (where Claude session history volumes land: `host` vs `volume`) and is currently
   unimplemented in the launcher. Do not conflate it with recipe `persist:` entries, which are
   fully implemented and described on this page.
-- [Secrets (varlock + 1Password)](secrets.md) — how secrets reach the container at launch time
+- [Secrets (varlock + 1Password)](https://github.com/drmikecrowe/harnessed/wiki/secrets) — how secrets reach the container at launch time
   without being baked into the image or the profile

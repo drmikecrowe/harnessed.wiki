@@ -6,8 +6,8 @@ MCP tool) that runs as its **own** image/container/volume on the shared network,
 `claude+hindsight` and `omp+hindsight` read and write **one** memory (design §3, §9).
 
 For the *why* (why services are service-scoped, why they outlive instances, why they're separate
-images), read [docs/harnessed-design.md §3 & §9](../harnessed-design.md). This guide shows the *how*
-with a worked example from [`catalog/services/ping/`](../../catalog/services/ping/).
+images), read [docs/harnessed-design.md §3 & §9](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design). This guide shows the *how*
+with a worked example from [`catalog/services/ping/`](https://github.com/drmikecrowe/harnessed/tree/main/catalog/services/ping).
 
 ## What a service is
 
@@ -19,20 +19,60 @@ A service lives at `catalog/services/<name>/` and ships **three** things:
 | `catalog/services/<name>/Dockerfile` | the service's **own** image lineage (independent of the harness images) |
 | the server itself (e.g. `server.py`) | the actual MCP server (Streamable HTTP) |
 
-You manage services by name with `harnessed svc up|down|list` (implemented in [`src/harnessed/launcher.py`](../../src/harnessed/launcher.py)), and a stack references one by listing it under `services:`.
+You manage services by name with `harnessed svc up|down|list` (implemented in [`src/harnessed/launcher.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/launcher.py)), and a stack references one by listing it under `services:`.
 
 ## The `service.yaml` manifest
 
-The typed model lives in [`src/harnessed/schema.py`](../../src/harnessed/schema.py) (`ServiceDef`).
+The typed model lives in [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) (`ServiceDef`).
 Flat scalars:
+
+Only `name` and `image` are required; a service that talks over a unix socket has no `port` at all.
 
 ```yaml
 name: <service>                       # required
 image: <name>:<tag>                   # required — the service's own image
-volume: <volume-name>                 # optional — service-scoped named volume (survives svc down)
-port: <port>                          # required — the port the server listens on
-healthcheck: "<cmd>"                  # optional — readiness probe for `svc up` to poll
+scope: global | project               # global (default): ONE shared container. project: one per project
+port: <port>                          # the CONTAINER port the server listens on
+publish: ephemeral | stable           # how `port` reaches the host (loopback-bound; see below)
+socket: <path>                        # unix socket relative to the data dir; mutually exclusive with publish
+client_env: {VAR: "<template>"}       # env a CLIENT needs to reach this service
+data: {persist: <dir>}                # scope: project — where the data dir comes from
+volume: <volume-name>                 # service-scoped named volume (default <name>-data, at /data)
+healthcheck: "<cmd>"                  # readiness probe for `svc up` to poll
+exclusive_lock: <exe>                 # basename of a process that flocks the data dir
+sync: "<cmd>"                         # run inside the container by `harnessed svc sync <name>`
 ```
+
+### Reaching the service: `publish`, `socket`, and `client_env`
+
+`port` is the port **inside** the container. How it becomes reachable is a separate choice, and both
+forms bind loopback only — so a service using either **must** authenticate (see `{password}` below):
+
+- **`publish: ephemeral`** — the runtime allocates the host port and the launcher reads it back with
+  `podman port` on every launch. Nothing is recorded, so nothing goes stale; but nothing *outside* a
+  harnessed launch can ever be configured with it either.
+- **`publish: stable`** — harnessed allocates one free loopback port per project **once** and records
+  it in `$XDG_DATA_HOME/harnessed/svc-ports.json`. The registry is machine-wide, so allocations
+  across projects cannot collide, and the value survives restarts, reboots and container recreates.
+  That is what lets the *project* hold its own client config (e.g. a gitignored `mise.local.toml`)
+  instead of that config existing only inside a harnessed process.
+- **`socket: run/<name>.sock`** — no host port at all; peers reach the service through a socket riding
+  the shared bind-mount. Requires `scope: project`, and is mutually exclusive with `publish`. Note
+  that a client speaking TCP for any part of its work cannot use this form.
+
+`client_env` declares the environment a **client** needs, and lives here because only the service
+knows its own protocol's variable names. Values are templated on `{host}`, `{port}`, `{socket}` and
+`{password}`; the launcher resolves them per launch and injects them into the agent's environment.
+Use it rather than a recipe `env:` for anything that does not exist until the container runs — a
+recipe `env` value is resolved at emit time. `{host}` resolves per mode: `127.0.0.1` for a host
+agent, `host.containers.internal` for a containerized one.
+
+`exclusive_lock` names the executable that takes an exclusive on-disk lock on the data dir (e.g.
+`dolt`), turning "nothing else may open this data dir" from a documented hope into an enforced
+precondition — a *host* process holding that lock otherwise leaves the sidecar dead on arrival.
+
+[`catalog/services/beads-server/service.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/services/beads-server/service.yaml)
+exercises all of the above and documents why each choice was made.
 
 A recipe references a service via `mcp.servers[].service: <name>`; the assembler resolves that to a
 hatago URL-proxy entry pointing at `http://<name>:<port>/mcp` (see *Attaching from a recipe* below).
@@ -113,7 +153,7 @@ if __name__ == "__main__":
 
 - **Streamable HTTP** — one endpoint (`/mcp`), `POST` + optional `GET`/SSE stream. **SSE is
   deprecated** in the current MCP spec (2025-06-18) and in Claude Code; do not author new SSE
-  servers (see the "What NOT to Use" table in [`CLAUDE.md`](../../CLAUDE.md)).
+  servers (see the "What NOT to Use" table in [`CLAUDE.md`](https://github.com/drmikecrowe/harnessed/blob/main/CLAUDE.md)).
 - A separate `/health` route lets the container `HEALTHCHECK` (and `svc up`) probe readiness without
   speaking MCP.
 - The `allowed_hosts` entry for `host.containers.internal` matters on the default rootless
@@ -122,7 +162,7 @@ if __name__ == "__main__":
 ## Lifecycle
 
 `harnessed svc up|down|list` manages shared services by name — independent of any instance
-(implemented in [`src/harnessed/launcher.py`](../../src/harnessed/launcher.py)):
+(implemented in [`src/harnessed/launcher.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/launcher.py)):
 
 ```bash
 harnessed svc up ping        # build image (first use) + create volume + run -d + wait for healthcheck
@@ -167,8 +207,8 @@ set `HARNESSED_NET=<name>` and members resolve the service by DNS name instead (
 
 ## See also
 
-- [docs/harnessed-design.md §3 & §9](../harnessed-design.md) — the *why* (runtime pod, service-scoped state & lifecycle).
-- [Recipe-authoring guide](recipe-authoring.md) — the service-ref MCP shape (`service:` / `transport: http`).
-- [Stacks guide](stacks.md) — declaring `services:` in a stack manifest.
-- [`catalog/services/ping/`](../../catalog/services/ping/) — the worked example (manifest + image + server).
-- [`src/harnessed/schema.py`](../../src/harnessed/schema.py) — the typed `ServiceDef` model.
+- [docs/harnessed-design.md §3 & §9](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* (runtime pod, service-scoped state & lifecycle).
+- [Recipe-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — the service-ref MCP shape (`service:` / `transport: http`).
+- [Stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) — declaring `services:` in a stack manifest.
+- [`catalog/services/ping/`](https://github.com/drmikecrowe/harnessed/tree/main/catalog/services/ping) — the worked example (manifest + image + server).
+- [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) — the typed `ServiceDef` model.

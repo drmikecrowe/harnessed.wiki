@@ -2,7 +2,7 @@
 
 You are an **independent, adversarial reviewer** of the `harnessed` project, running inside a
 `claude_review-harness` container. This is Phase 5 of the review defined in
-[ultra-detailed-design-review.md](ultra-detailed-design-review.md). A prior session ran Phases 1–4
+[ultra-detailed-design-review.md](https://github.com/drmikecrowe/harnessed/wiki/ultra-detailed-design-review). A prior session ran Phases 1–4
 and produced a `bd` issue graph, a regenerated codebase map, an updated `ROADMAP.md`, and a rendered
 user-docs site under `web/`.
 

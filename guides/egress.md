@@ -20,7 +20,7 @@ the CLI that uses it — without weakening the firewall for stacks that don't ne
 - `mise.jdx.dev`
 
 Plus loopback, DNS, established connections, and the host gateway (so the pod can reach host
-services like the [aws-sso ECS server](aws-sso.md) or a service sidecar). Everything else is
+services like the [aws-sso ECS server](https://github.com/drmikecrowe/harnessed/wiki/aws-sso) or a service sidecar). Everything else is
 dropped. The rules are re-applied at each container session start.
 
 ## Conditional exposure: recipe-declared `egress:`
@@ -81,7 +81,7 @@ launch opens the egress.
 
 `tools:` covers "install a pinned CLI." If a recipe needs more — a build step, a system package, an
 `ENV`, a smoke test — keep using a recipe `Dockerfile` (see
-[recipe authoring](recipe-authoring.md)). The two compose: a recipe may declare `tools:` **and**
+[recipe authoring](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring)). The two compose: a recipe may declare `tools:` **and**
 ship a `Dockerfile`; both layers land in the derived image. Use `egress:` for the firewall
 regardless of which install path you pick.
 

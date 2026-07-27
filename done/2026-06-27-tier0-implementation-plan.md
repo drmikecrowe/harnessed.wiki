@@ -1,7 +1,7 @@
 # TIER 0 implementation plan — CI + settings.json merge
 
 **Date:** 2026-06-27 · **Source:** plan-eng-review of
-[2026-06-27-roadmap-triage.md](2026-06-27-roadmap-triage.md) TIER 0, with cross-model outside voice.
+[2026-06-27-roadmap-triage.md](https://github.com/drmikecrowe/harnessed/wiki/2026-06-27-roadmap-triage) TIER 0, with cross-model outside voice.
 **Decisions locked** (interactive review). Build in the order below.
 
 Sequencing: **CI lands first**, then the settings.json fix lands as a PR gated by green CI.

@@ -1,10 +1,10 @@
 # Configuring an agent's identity and rules across harnesses
 
 > **Status: proposed, not yet implemented.** This guide documents the target design from
-> [`docs/research/cross-harness-identity-and-rules.md`](../research/cross-harness-identity-and-rules.md)
+> [`docs/research/cross-harness-identity-and-rules.md`](https://github.com/drmikecrowe/harnessed/wiki/cross-harness-identity-and-rules)
 > — written before the code, as a way to sanity-check the design by describing it the way a user
 > would experience it. Nothing below works today. See that spec for the research this is based on,
-> and [`docs/research/harness-rules-directory-support.md`](../research/harness-rules-directory-support.md)
+> and [`docs/research/harness-rules-directory-support.md`](https://github.com/drmikecrowe/harnessed/wiki/harness-rules-directory-support)
 > for the per-harness native-support findings.
 
 ## Why this exists: containerize configuration, not storage
@@ -23,7 +23,7 @@ agent*; they never touch *where your conversations live*.
 > the default `host` in the schema, but it does the opposite of everything above — it isolates
 > session state per-stack instead of sharing your host history. Fine if you deliberately want a
 > throwaway, non-continuous stack; a real footgun if it ends up in a team-shared config by accident
-> (e.g. copy-pasted from an example). See the [stacks guide](stacks.md) for the full field.
+> (e.g. copy-pasted from an example). See the [stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) for the full field.
 
 ## The two-tier model
 
@@ -254,7 +254,7 @@ shared with every other omp stack you run — that's the tradeoff called out abo
 
 ## See also
 
-- [`docs/research/cross-harness-identity-and-rules.md`](../research/cross-harness-identity-and-rules.md) — the full design spec, including the research this guide simplifies for a user-facing audience.
-- [`docs/research/harness-rules-directory-support.md`](../research/harness-rules-directory-support.md) — per-harness native rules-directory research.
-- [Recipe-authoring guide](recipe-authoring.md) — the `rules:` field, recipe-side.
-- [Stacks guide](stacks.md) — the `stack.yaml` schema this adds `instructions:` to.
+- [`docs/research/cross-harness-identity-and-rules.md`](https://github.com/drmikecrowe/harnessed/wiki/cross-harness-identity-and-rules) — the full design spec, including the research this guide simplifies for a user-facing audience.
+- [`docs/research/harness-rules-directory-support.md`](https://github.com/drmikecrowe/harnessed/wiki/harness-rules-directory-support) — per-harness native rules-directory research.
+- [Recipe-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — the `rules:` field, recipe-side.
+- [Stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) — the `stack.yaml` schema this adds `instructions:` to.

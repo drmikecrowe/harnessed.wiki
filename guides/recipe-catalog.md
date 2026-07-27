@@ -3,7 +3,7 @@
 This guide is curation, not mechanics — it groups the tool-providing recipes by what they actually
 do, flags where two recipes solve the *same* problem (so you don't stack redundant or conflicting
 tools into one profile), and suggests starting combinations. For the stack manifest schema and
-build/run lifecycle, see the [stacks guide](stacks.md).
+build/run lifecycle, see the [stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks).
 
 ## Availability (as of 2026-07-05)
 
@@ -133,6 +133,6 @@ recipes: [context-mode, codebase-memory-mcp, serena, caveman, rtk]
 
 ## See also
 
-- [Stacks guide](stacks.md) — the `stack.yaml` schema and build/run lifecycle.
-- [Recipe-authoring guide](recipe-authoring.md) — author a new recipe.
-- [`docs/ROADMAP.md`](../ROADMAP.md) — current build status of individual recipes/branches.
+- [Stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) — the `stack.yaml` schema and build/run lifecycle.
+- [Recipe-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — author a new recipe.
+- [`docs/ROADMAP.md`](https://github.com/drmikecrowe/harnessed/wiki/ROADMAP) — current build status of individual recipes/branches.

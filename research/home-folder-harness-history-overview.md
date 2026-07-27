@@ -12,9 +12,9 @@ This is the index for the per-harness research docs and the playbook for onboard
 
 | Harness | Home root | Doc | Status |
 |---------|-----------|-----|--------|
-| Claude Code | `~/.claude/` | [home-folder-claude-requirements.md](home-folder-claude-requirements.md) | ✅ researched |
-| omp | `~/.omp/` | [home-folder-omp-requirements.md](home-folder-omp-requirements.md) | ✅ researched |
-| antigravity | `~/.gemini/antigravity-cli/` | [home-folder-antigravity-requirements.md](home-folder-antigravity-requirements.md) | ✅ researched |
+| Claude Code | `~/.claude/` | [home-folder-claude-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-claude-requirements) | ✅ researched |
+| omp | `~/.omp/` | [home-folder-omp-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-omp-requirements) | ✅ researched |
+| antigravity | `~/.gemini/antigravity-cli/` | [home-folder-antigravity-requirements.md](https://github.com/drmikecrowe/harnessed/wiki/home-folder-antigravity-requirements) | ✅ researched |
 | opencode | `~/.config/opencode/` + `~/.local/share/opencode/` (to confirm) | _this doc, §Planned_ | ⏳ to investigate |
 | codex | `~/.codex/` | _this doc, §Planned_ | ⏳ to investigate |
 | gemini-cli | `~/.gemini/` (proper) | — | ⏳ if surfaced (note: antigravity nests *under* this but is separate) |

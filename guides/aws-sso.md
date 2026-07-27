@@ -5,7 +5,7 @@
 stacks to make authenticated AWS calls — **without** baking any credential into an image,
 copying `~/.aws-sso` into the container, or leaking a long-lived SSO token past the host.
 
-It is opt-in per stack and env-only, the same posture as [secrets](secrets.md) and the
+It is opt-in per stack and env-only, the same posture as [secrets](https://github.com/drmikecrowe/harnessed/wiki/secrets) and the
 git-credential forward: a container gets AWS authority **only** when the stack asks for it,
 and only short-lived STS credentials ever cross the boundary.
 
