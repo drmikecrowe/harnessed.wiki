@@ -63,6 +63,12 @@ Now the **project** carries its own configuration. On launch, harnessed writes:
 so a plain `bd` is configured like everything else. The split is deliberate: **the pointer is in
 your repo, the password is not.** Credentials are referenced, never copied into a source tree.
 
+This covers **you**, in a terminal. It requires mise to be activated in your shell
+(`eval "$(mise activate zsh)"` in your `~/.zshrc`) — activation is what applies per-directory env,
+and it only fires in interactive shells. Agent-spawned shells, daemon jobs, hooks and scripts do
+not get it, and do not need it: they are covered by the launch environment plus the `bd` shim in
+(1), which re-resolves per invocation regardless of what they inherited.
+
 `mise.local.toml` is added to your `.gitignore` automatically. If you already have one, harnessed
 never rewrites it — it prints the two lines to add and leaves your file alone.
 
