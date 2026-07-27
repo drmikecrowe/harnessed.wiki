@@ -1,11 +1,21 @@
 # Beads (issue tracking) with harnessed
 
 `bd` ([beads](https://github.com/gastownhall/beads)) is a graph issue tracker that keeps your issues
-in a database in your repo instead of in someone's SaaS. harnessed runs it for you.
+in a database in your repo instead of in someone's SaaS. **harnessed runs the database for you, and
+makes `bd` behave the same everywhere you type it.**
 
-This page is the user-facing half. The engineering rationale, the decision record and the incident
-history live in [BEADS.md](https://github.com/drmikecrowe/harnessed/blob/main/BEADS.md) — read that
-if you are changing how the integration works, not if you are using it.
+That second half is the part worth reading this page for. A per-project database server is easy to
+start and surprisingly hard to make *boring*: the failure modes are not crashes, they are a `bd` that
+answers confidently about the wrong repository, or refuses to connect to a database that is sitting
+right there, healthy. Every guarantee below exists because that happened — each one is a class of
+silent wrong answer that harnessed now makes impossible, or refuses loudly rather than guess.
+
+If you have ever had an issue tracker file work into the wrong project and not notice for a day,
+this is the page.
+
+The engineering rationale, the decision record and the incident history live in
+[BEADS.md](https://github.com/drmikecrowe/harnessed/blob/main/BEADS.md) — read that if you are
+changing how the integration works, not if you are using it.
 
 ## What you get
 
@@ -22,9 +32,11 @@ services: [beads-server]
 `beads/stealth` keeps it **outside the repo entirely** — zero git footprint. Placement is the only
 difference; both run the same engine.
 
-## The four things that should just work
+## What you stop having to think about
 
-Each of these was a real failure. If you hit one anyway, that's a bug — please file it.
+Four guarantees. Each was a real failure with a real cost — the first one silently attributed a
+day's work to the wrong project, and the last one locked a team out of their own issue database.
+If you hit any of them anyway, that's a bug: please file it.
 
 ### 1. `bd` answers about the repo you are standing in
 
@@ -46,6 +58,11 @@ bd (harnessed shim): ~/code/other-project has a beads workspace, but no reachabl
 ```
 
 Escape hatch: `HARNESSED_BD_SHIM=off bd …` uses the launch workspace regardless of where you stand.
+
+There are three separate ways a stale project can reach a process — the session switcher above, the
+daemon forking background jobs with its own launch environment, and inherited shell state. The shim
+is deliberately indifferent to which one you hit: it re-derives the answer from your current
+directory every single time, so none of them can produce a confident wrong answer.
 
 ### 2. `bd` works in a plain terminal, not just inside the agent
 
