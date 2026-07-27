@@ -14,6 +14,7 @@
 - [Recipe catalog](guides/recipe-catalog.md)
 - [System prompt & rules (proposed)](guides/system-prompt.md)
 - [Secrets](guides/secrets.md)
+- [Beads (issue tracking)](guides/beads.md)
 - [AWS SSO](guides/aws-sso.md)
 - [Pulumi (host login forwarding)](guides/pulumi.md)
 - [Egress & exposing services](guides/egress.md)
