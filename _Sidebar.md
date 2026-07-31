@@ -21,6 +21,7 @@
 - [Container filesystem](https://github.com/drmikecrowe/harnessed/wiki/container-filesystem)
 - [Git hooks](https://github.com/drmikecrowe/harnessed/wiki/git-hooks)
 - [Troubleshooting](https://github.com/drmikecrowe/harnessed/wiki/troubleshooting)
+- [Pin management (harnessed update)](https://github.com/drmikecrowe/harnessed/wiki/harnessed-update)
 
 **Codebase Map**
 - [Architecture](https://github.com/drmikecrowe/harnessed/wiki/ARCHITECTURE)
@@ -32,7 +33,6 @@
 - [Concerns](https://github.com/drmikecrowe/harnessed/wiki/CONCERNS)
 
 **Planning & Roadmap**
-- [ROADMAP](https://github.com/drmikecrowe/harnessed/wiki/ROADMAP)
 - done/ (closed-out planning docs, browse in-repo)
 - open work: `bd ready` / `bd list --status=open` (this project's issue tracker, not a doc)
 

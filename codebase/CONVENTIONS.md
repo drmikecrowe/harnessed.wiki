@@ -1,114 +1,78 @@
 # Coding Conventions
 
+**Analysis Date:** 2026-07-31
+
 Code style and patterns observed across `src/harnessed/*.py`. Follow these exactly when adding or editing source files.
 
 ---
 
-## Module structure
+## Code Style
 
-Every source module opens with a triple-quoted docstring that names what the module does **and** what it deliberately does not do:
-
-```python
-# src/harnessed/emit.py:1-12
-"""Write the assembled artifacts into the mounted build dir (EMIT ONLY).
-
-Pure file emission — no podman/docker, no daemon. ...
-"""
-```
-
-```python
-# src/harnessed/schema.py:1-14
-"""Parse + validate recipe.yaml / stack.yaml into typed objects.
-
-EMIT-ONLY assembler component: this module only reads files and builds in-memory
-objects. It never invokes podman/docker and never writes anything.
-"""
-```
-
-The first sentence is the one-line summary; subsequent paragraphs capture constraints and design rationale.
+- **Formatter / linter:** No ruff config or pre-commit config is present. Style is enforced by code
+  review and the rules below, not a formatter.
+- **Python version:** 3.12 required (`requires-python = ">=3.12"`). Use 3.12+ syntax throughout.
+- **No `.editorconfig`:** Not present.
 
 ---
 
-## Future annotations
+## Import Organization
 
-All source files begin with:
+Every source module begins with `from __future__ import annotations` as the very first line. This is
+present in all 10 source files and is **not optional**.
 
+After the future import, use this order with blank lines between each group:
+
+1. `from __future__ import annotations`
+2. stdlib imports (alphabetical within the block)
+3. Third-party imports (`rich`, `ruamel.yaml`, `typer`)
+4. Local imports (`from . import …`, `from .module import …`)
+
+Example from `src/harnessed/assemble.py`:
 ```python
 from __future__ import annotations
-```
 
-This appears at line 16 of `schema.py`, line 14 of `emit.py`, line 14 of `paths.py`, and line 13 of `launcher.py`. It is required in every new module.
-
----
-
-## Import order
-
-Standard library → third-party → local (relative). Relative imports use `from . import module` for whole-module imports and `from .module import Name` for specific symbols:
-
-```python
-# src/harnessed/emit.py:14-28
-import json
-import re
-import shutil
-from copy import deepcopy
+import hashlib
+import os
+from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths
-from .schema import McpServer, Recipe, Stack
-```
-
-```python
-# src/harnessed/launcher.py:12-41
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-...
-import typer
-from rich.console import Console
-
-from . import emit
-from . import paths
-from . import persist
-from .paths import CONTAINER_HOME, instance_name, is_built, profile_dir, project_relpath
-from .assemble import assemble
+from . import emit, staleness
 from .schema import (
-    HARNESS_CONFIG_DIR,
-    InitSpec,
-    SchemaError,
-    ...
+    McpServer,
+    Recipe,
+    Stack,
+    load_service,
+    load_stack_with_recipes,
+    validate_pin,
 )
 ```
 
----
-
-## Type hints
-
-Type hints are mandatory everywhere — parameters, return types, and local variables when the type is non-obvious.
-
-- Union types use the `X | Y` syntax (not `Union[X, Y]`): `str | None`, `Path | None`, `dict[str, list[HookCommand]]`
-- Generic collections use lowercase built-ins: `list[str]`, `dict[str, str]`, `tuple[Stack, list[Recipe]]`
-- `Optional` from `typing` appears only in older code in `launcher.py`; new code uses `X | None`
-
-```python
-# src/harnessed/schema.py:30-38
-def _resolve_dir(root: Path | None, kind: str, name: str) -> Path: ...
-
-def load_stack_with_recipes(
-    root: Path | None, stack_name: str, *, strict: bool = False
-) -> tuple[Stack, list[Recipe]]: ...
-```
+Test files do **not** use `from __future__ import annotations` — only source modules do.
 
 ---
 
-## Dataclasses
+## Naming Patterns
 
-All typed value objects use `@dataclass`. Mutable defaults always use `field(default_factory=...)`:
+- **Functions:** `snake_case`. Private (module-internal) functions have a leading underscore:
+  `_load_yaml`, `_parse_expect`, `_merge_servers`.
+- **Public functions:** no leading underscore: `assemble`, `compute_recipe_hash`, `harnessed_home`.
+- **Classes:** `PascalCase`: `SchemaError`, `McpServer`, `AssembleResult`, `CapabilityReport`.
+- **Constants:** `ALL_CAPS` at module level: `CONTAINER_HOME`, `HATAGO_PORT`. Private constants keep
+  the underscore prefix: `_BASE_IMAGE`, `_CLAUDE_IMAGE`.
+- **Variables and parameters:** `snake_case`.
 
+---
+
+## Data Objects: Dataclasses, Not Pydantic
+
+Use `@dataclass` for all structured data objects. Pydantic is **not** a dependency and is not used.
+
+- Mutable defaults use `field(default_factory=…)`.
+- The `raw: dict` field pattern preserves unknown YAML fields for forward compatibility. The parser
+  is deliberately tolerant of unknown fields (design D-14).
+
+Example from `src/harnessed/schema.py`:
 ```python
-# src/harnessed/schema.py:88-110
 @dataclass
 class McpServer:
     name: str
@@ -118,39 +82,39 @@ class McpServer:
     url: str | None = None
     env: dict = field(default_factory=dict)
     raw: dict = field(default_factory=dict)
+
+    @property
+    def is_stdio_child(self) -> bool:
+        """A stdio server hatago must bake + spawn (vs a network-native URL proxy)."""
+        return self.transport == "stdio" and self.command is not None
 ```
 
-Every dataclass that carries parsed YAML includes a `raw: dict` field (forward-compatibility, design D-14):
-
-```python
-# src/harnessed/schema.py:584-603
-@dataclass
-class Recipe:
-    name: str
-    description: str = ""
-    servers: list[McpServer] = field(default_factory=list)
-    ...
-    raw: dict = field(default_factory=dict)
-```
-
-Properties on dataclasses are used for derived values:
-
-```python
-# src/harnessed/schema.py:108-110
-@property
-def is_stdio_child(self) -> bool:
-    """A stdio server hatago must bake + spawn (vs a network-native URL proxy)."""
-    return self.transport == "stdio" and self.command is not None
-```
+Use `@property` for computed boolean or derived attributes — never compute them in the caller.
 
 ---
 
-## Exception hierarchy
+## Type Hints
 
-Custom exceptions subclass from a base `SchemaError`:
+Type hints are required on every function signature and every dataclass field. Use Python 3.12+
+union syntax:
 
 ```python
-# src/harnessed/schema.py:65-75
+def _resolve_dir(root: Path | None, kind: str, name: str) -> Path: ...
+def source_checkout() -> Path | None: ...
+def print_report(report: CapabilityReport, console: Console | None = None) -> None: ...
+```
+
+Never write `Optional[X]` — write `X | None` instead.
+
+---
+
+## Error Handling
+
+Define a custom exception hierarchy. Every module with a distinct failure mode declares its own
+exception class, subclassed from a meaningful base:
+
+```python
+# src/harnessed/schema.py
 class SchemaError(Exception):
     """A recipe/stack manifest is missing a required field or is malformed."""
 
@@ -158,185 +122,65 @@ class RecipeLintError(SchemaError):
     """A recipe uses raw npm/npx instead of the pnpm equivalent (BLD-03 supply-chain lint)."""
 
 class PinValidationError(SchemaError):
-    """A floating ref (--branch main/master, :latest, @latest) was detected."""
+    """A recipe Dockerfile contains a floating ref (--branch main/master, :latest, @latest)."""
 ```
 
-Exception messages are always actionable — they state what is wrong, what the valid options are, and include the offending value with `!r`:
+Other exceptions by module:
+- `HomeNotFoundError(RuntimeError)` — `paths.py`
+- `CollisionError(Exception)` — `synclinks.py`
+- `ScanError(Exception)` — `scan.py`
+- `StaleProfileError(Exception)` — `staleness.py`
+- `ResolveError(RuntimeError)` — `update.py`
+- `PersistDeniedError(SchemaError)`, `PersistNotAllowlistedError(SchemaError)`,
+  `PersistOwnershipError(SchemaError)` — `persist.py`
+
+**Error messages must include context.** Always name the path, field, and what was wrong:
 
 ```python
-# src/harnessed/schema.py:296-301
-if scope in _PERSIST_RESERVED_SCOPES:
-    raise SchemaError(
-        f"persist entry [{i}]: scope: {scope!r} is reserved for a future release "
-        "and not yet implemented"
-    )
-if scope not in _PERSIST_VALID_SCOPES:
-    raise SchemaError(
-        f"persist entry [{i}]: unknown scope {scope!r} — "
-        f"valid values: {', '.join(sorted(_PERSIST_VALID_SCOPES))}"
-    )
-```
-
-When a typo is the likely cause, the error suggests the intended field (`did you mean ...?`):
-
-```python
-# src/harnessed/schema.py:745-752
-described = [
-    f"{f!r}" + (f" (did you mean {s!r}?)" if (s := _suggest_field(f)) else "")
-    for f in unknown
-]
-raise SchemaError(
-    f"{manifest}: unknown recipe field(s) in --strict mode: {', '.join(described)}. ..."
-)
+raise SchemaError(f"{path}: expected a YAML mapping at the top level")
+raise SchemaError(f"persist entry [{entry_idx}]: 'name' must be a non-empty string")
 ```
 
 ---
 
-## Constants and module-level values
+## Rich Console and Output
 
-Public constants: `UPPER_CASE`. Private module-level values: `_lower_case` with a leading underscore.
+There is no logging framework. All user-facing output goes through `rich.console.Console`.
+
+In `launcher.py`, two module-level consoles are constructed at import time. This is intentional:
+`rich` reads `FORCE_COLOR` when a `Console` is constructed, and these consoles are built at
+module import — before any environment patches can run. Moving them into a function or fixture
+would break the FORCE_COLOR guard in `tests/conftest.py`:
 
 ```python
-# src/harnessed/paths.py:17-19
-CONTAINER_HOME = Path("/home/harnessed")
-HATAGO_PORT = 3535
-
-# src/harnessed/schema.py:162-173
-_PERSIST_NAME_COMPONENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_PERSIST_VALID_SCOPES = {"workspace", "project", "global"}
-_PERSIST_RESERVED_SCOPES = {"repo"}
+# src/harnessed/launcher.py
+_out = _WarnCountingConsole()
+_err = _WarnCountingConsole(stderr=True)
 ```
 
-Use `frozenset` for immutable sets of valid values:
+Other modules accept `console: Console | None = None` and construct a local default. This lets
+callers inject a specific console without polluting the module namespace:
 
 ```python
-# src/harnessed/schema.py:509-518
-_VALID_HOOK_EVENTS = frozenset({
-    "SessionStart", "Setup", "SessionEnd",
-    "UserPromptSubmit", ...
-})
-
-# src/harnessed/schema.py:423
-_INIT_VALID_SCOPES = frozenset({"workspace", "project"})
+# src/harnessed/report.py
+def print_report(report: CapabilityReport, console: Console | None = None) -> None:
+    (console or Console()).print(Markdown(render_markdown(report)))
 ```
 
 ---
 
-## Private vs public helpers
+## YAML Parsing
 
-All helper functions that are not part of the public API are prefixed with `_`:
+Always construct a fresh `YAML` instance per load call. A shared instance is **not thread-safe**
+— `harnessed build -j` uses threads and a shared instance interleaves parses:
 
 ```python
 # src/harnessed/schema.py
-def _load_yaml(path: Path) -> dict: ...      # private
-def _parse_persist(raw_persist) -> PersistSpec: ...   # private
-def load_recipe(recipe_dir: Path, *, strict: bool = False) -> Recipe: ...  # public
-```
-
----
-
-## Keyword-only arguments
-
-Flags and options that change behavior use keyword-only syntax (`*` separator):
-
-```python
-# src/harnessed/schema.py:756
-def load_recipe(recipe_dir: Path, *, strict: bool = False) -> Recipe: ...
-
-# src/harnessed/emit.py:237
-def write_derived_dockerfile(
-    profile_dir: Path, stack: Stack, recipes: list[Recipe], *, with_scan: bool = True
-) -> Path: ...
-```
-
----
-
-## Warn callbacks
-
-Functions that may produce non-fatal warnings accept an optional `warn` callable rather than logging directly. The caller decides what to do with warnings:
-
-```python
-# src/harnessed/emit.py:120-142
-def read_baked_settings(text: str | None, *, warn=None) -> dict | None:
-    ...
-    _warn = warn or (lambda _m: None)
-    ...
-    _warn("image settings.json is not valid JSON — keeping harnessed's default")
-```
-
-In tests this is captured with `warns.append`:
-
-```python
-# tests/test_emit.py:163-165
-warns: list[str] = []
-assert read_baked_settings(None, warn=warns.append) is None
-assert warns == []
-```
-
----
-
-## Subprocess calls
-
-`subprocess.run` is called with explicit `capture_output=True, text=True, check=True`. Exception handling always catches the tuple `(subprocess.CalledProcessError, FileNotFoundError, OSError)`:
-
-```python
-# src/harnessed/paths.py:146-155
-try:
-    result = subprocess.run(
-        ["git", "-C", str(project_path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    p = Path(result.stdout.strip())
-    return p if p.exists() else None
-except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-    return None
-```
-
-Boolean probes (image exists, container running) use `returncode == 0`:
-
-```python
-# src/harnessed/launcher.py:81-85
-def _image_exists(rt: str, image: str) -> bool:
-    return subprocess.run(
-        [rt, "image", "inspect", image],
-        capture_output=True,
-    ).returncode == 0
-```
-
----
-
-## Output and error reporting
-
-No `logging` module. All output goes through `rich.console.Console`. Two module-level instances in `launcher.py`:
-
-```python
-# src/harnessed/launcher.py:49-50
-_out = Console()
-_err = Console(stderr=True)
-```
-
-Errors use Rich markup: `[bold red]error:[/bold red]`. Exit with `raise typer.Exit(1)` — never `sys.exit()` directly.
-
----
-
-## YAML parsing
-
-A single module-level `YAML` instance with `safe` type and `pure=True`:
-
-```python
-# src/harnessed/schema.py:27
-_yaml = YAML(typ="safe", pure=True)
-```
-
-All YAML loads go through `_load_yaml(path)` which enforces that the result is a dict and returns `{}` for empty files:
-
-```python
-# src/harnessed/schema.py:77-84
 def _load_yaml(path: Path) -> dict:
+    # One instance per load — NOT a module-level shared instance.
+    yaml = YAML(typ="safe", pure=True)
     with path.open("r", encoding="utf-8") as fh:
-        data = _yaml.load(fh)
+        data = yaml.load(fh)
     if data is None:
         return {}
     if not isinstance(data, dict):
@@ -346,31 +190,65 @@ def _load_yaml(path: Path) -> dict:
 
 ---
 
-## JSON writing
+## Paths
 
-All JSON files are emitted through `_write_json` which creates parent dirs, indents with 2 spaces, and appends a trailing newline:
+All paths are `pathlib.Path` objects. Never construct paths by string concatenation.
 
-```python
-# src/harnessed/emit.py:42-44
-def _write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-```
+`src/harnessed/paths.py` is the single source of truth. Use its functions; never re-derive:
+
+- `harnessed_home()` — the directory containing `catalog/`; anchors every catalog lookup and the
+  podman build context. Never derive this from `os.getcwd()`.
+- `xdg_data_home()`, `xdg_config_home()`, `xdg_state_home()`, `xdg_cache_home()` — XDG dirs
+  that honor the `XDG_*` environment variables before defaulting.
+- `profile_dir(stack, harness)`, `host_home(stack, harness)` — per-stack profile and host-config
+  locations.
 
 ---
 
-## Inline design comments
+## Module Docstrings
 
-Non-obvious decisions reference the design doc code inline. This keeps the comment localized to the code it explains:
+Every source module has a module-level docstring. The docstring states what the module does and
+what it **does not** do — especially "EMIT ONLY — never invokes podman":
 
 ```python
-# src/harnessed/schema.py:596
-# GAP 2: declarative Claude Code hooks, merged into settings.json by emit.py. {EventName: [...]}.
+# src/harnessed/assemble.py
+"""Orchestrate the emit-only assembly of a stack into a committed profile + hatago config.
 
-# src/harnessed/emit.py:29
-# hatago's single Streamable-HTTP endpoint (design D-04; default port 3535, `HATAGO_PORT`
-# overridable). Single source: `paths.hatago_endpoint()`. The harness `.mcp.json` points ONLY
-# here — never at a stdio server directly.
+EMIT ONLY: nothing here invokes podman/docker or mounts a daemon socket.
+"""
 ```
 
-Do not use vague comments like `# fix`. Use the design/plan code the relevant decision lives in (`design §N`, `plan N-N`, `BLD-03`, `T-08-01`, etc.).
+Design references are cited inline (e.g., "design §7", "D-04", "bd harnessed-8px.3") to link
+code to the decision that motivated it. Use the same style when adding new code that has a design
+ref.
+
+## Function Docstrings
+
+Write docstrings for all public functions and for non-obvious private functions. Describe the
+contract (what the caller can rely on), not the implementation:
+
+```python
+# src/harnessed/paths.py
+def harnessed_home() -> Path:
+    """harnessed's home: the directory that CONTAINS `catalog/`. Never derived from the CWD.
+
+    Raises when no catalog can be found, rather than returning a plausible-looking directory
+    that has none — that used to surface as a baffling "unknown stack '<x>'" for every stack.
+    """
+```
+
+Inline comments explain **why**, not what. Use them for non-obvious constraints, thread-safety
+warnings, and trap documentation.
+
+---
+
+## Catalog and Wheel Packaging
+
+`catalog/` is shipped inside the wheel via the symlink `src/harnessed/catalog → ../../catalog`.
+Two rules follow:
+
+- **Never put host-local content inside `catalog/`.** `setuptools` follows symlinks and would
+  package private user data into a distributed wheel. Host-local symlinks live in `catalog-local/`,
+  never inside `catalog/`.
+- **Never key any path off `os.getcwd()`.** Always anchor to `harnessed_home()`, so
+  `harnessed build <stack>` behaves the same from any directory.

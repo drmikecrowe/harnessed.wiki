@@ -20,8 +20,7 @@ A recipe lives at `catalog/recipes/<name>/recipe.yaml`. It can contribute to thr
   install tooling, frameworks, or CLIs into the stack. The assembler concatenates Dockerfile bodies
   in recipe order to build the derived `harnessed-<stack>` image.
 
-A recipe may have any combination of these, or (like `catalog/recipes/omp`, `catalog/recipes/opencode`, `catalog/recipes/gemini`,
-`catalog/recipes/antigravity`, and `catalog/recipes/codex`) none — it can exist only to declare a runtime contract. Only the fields the recipe exercises are required; the assembler parses the rest
+A recipe may have any combination of these, or none — it can exist only to declare a runtime contract. Only the fields the recipe exercises are required; the assembler parses the rest
 forward.
 
 ## The `recipe.yaml` schema
@@ -92,6 +91,29 @@ setup:                          # a plain-English "do this once" note, harness-a
   condition: <shell-command>    # OPTIONAL — exits 0 while the step is STILL needed (e.g. `! bd list`);
                                 # when set, the assembler synthesizes a self-gating Claude
                                 # SessionStart hook and suppresses the static Claude bullet
+  script: install.sh            # OPTIONAL — BOTH-MODE first-run executable setup (replaces the old
+                                # `provision:` / `setup.run` forms). Runs after `install:` completes.
+
+# --- Build/launch-phase install (optional) ---
+install:
+  script: install.sh            # relative path to a bash file in the recipe dir; run in BOTH modes
+                                # (container: `RUN bash`; host: after _materialize_host_home)
+  cache: v1.2.3                 # optional — pinned content ref enabling the host install cache at
+                                # $HARNESSED_INSTALL_CACHE. Must be a tag/version/SHA — floating refs
+                                # (latest, main, HEAD…) are rejected.
+  system: "<reason>"            # optional — prose reason for a root-level/apt step that only a
+                                # container build can perform. harnessed prints this on a host launch
+                                # and skips that step; without it a recipe with such a step fails
+                                # validation.
+  hold: "<reason>"              # optional — marks all pins this script fetches as manual-upgrade-only:
+                                # `harnessed update` lists them but never bumps them.
+
+# --- Agent environment (optional) ---
+env:
+  KEY: "literal"                # delivered to the RUNNING agent in BOTH modes. Distinct from
+  DIR: "{persist:.name}"        # MCP server env. Template form resolves to the correct absolute
+                                # path for the named `persist:` entry (mount target in container;
+                                # real $XDG_DATA_HOME path on a host launch).
 ```
 
 Notes:
@@ -103,7 +125,7 @@ Notes:
   (`.claude/skills/<leaf>`, `.claude/commands/<leaf>`) and **fails fast on name collision**
   (design §7).
 - Forward-parsed fields (`plugins`, `deps`, `extensions`) are accepted but only exercised
-  where relevant; see [`catalog/recipes/omp/recipe.yaml`](../../catalog/recipes/omp/recipe.yaml) for `extensions`.
+  where relevant.
 - `egress` opens the container's default-DROP egress firewall for the listed hosts, and `tools`
   installs pinned CLIs with no Dockerfile — together they let a recipe expose a cloud service (e.g.
   Pulumi) as pure YAML. Full guide: [egress & exposing services](https://github.com/drmikecrowe/harnessed/wiki/egress).
@@ -131,11 +153,13 @@ Both shapes reach the profile, and — the part that is easy to doubt — **both
 
 Claude Code's memory docs are explicit: *"All `.md` files are discovered recursively, so you can
 organize rules into subdirectories."* Any `.md` filename works — `RULE.md` is not special. So a
-nested rule is **not** silently inert, and the directory-shaped rules in `catalog/recipes/agent-carnet`
-and `catalog/recipes/mikes-universal-setup` are delivered and fired like any other.
+nested rule is **not** silently inert, and the directory-shaped rules in `catalog/recipes/mikes-universal-setup` are delivered and fired like any other.
 
 Prefer the **flat** shape — it is the shape Claude Code's own docs use, and it reads more obviously.
 Reach for the directory shape only when you want to co-locate supporting files with the rule.
+
+[`catalog/recipes/mikes-universal-setup`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/mikes-universal-setup/recipe.yaml) ships
+directory-shaped rules and is the reference for that pattern.
 
 Two related behaviors worth knowing, both from the same docs:
 
@@ -285,7 +309,7 @@ harnesses have no live per-session check, so they keep the static bullet uncondi
 
 #### Worked example
 
-[`catalog/recipes/beads-team/recipe.yaml`](../../catalog/recipes/beads-team/recipe.yaml) is the
+[`catalog/recipes/beads/team/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/beads/team/recipe.yaml) is the
 reference. beads' first-time setup writes into the project and can't be made reliably
 idempotent/footprint-free across every git layout, so it uses `setup:` (self-gated on Claude by
 `setup.condition`), **not** `init:`:
@@ -312,6 +336,101 @@ nondeterministic — the agent might not, especially in a new project with no co
 deterministic, harness-independent note (self-gating on Claude), and `init:` gives a deterministic
 in-shell hook for the lighter-weight, safely-idempotent cases.
 
+### Build/launch-phase install (`install:`)
+
+`install:` is the one mechanism for work that belongs **after** image build — when you need to
+install into the per-stack config dir or fetch content that doesn't belong in a baked layer — but
+**before** `setup.script` (which runs after the container starts and has a project). The phase rule
+is forced by what each phase can see:
+
+| | container | host |
+| --- | --- | --- |
+| `install:` | first launch, inside the container; fingerprint-gated per stack | after `_materialize_host_home`, before setup |
+| `setup.script` | `podman exec` after start, before egress firewall | after install |
+
+The split exists because `setup.script` cannot run at build (no project bind-mount) and because
+`install:` must not re-pay a clone on every container start (fingerprint-gating makes it once per
+stack change, not per launch).
+
+**Install env** — the same set of variables in both modes:
+
+| Variable | Value |
+| --- | --- |
+| `HARNESS` | the harness name (`claude`, `omp`, …) |
+| `HARNESSED_MODE` | `host` or `container` |
+| `HARNESSED_RECIPE_DIR` | the recipe's own dir (use instead of `COPY` in an install script) |
+| `HARNESSED_CONFIG_DIR` | the config dir to install **into**: `~/.claude` in the image, the materialized host home on a host launch |
+| `HARNESSED_INSTALL_CACHE` | `$XDG_CACHE_HOME/harnessed/install/<recipe>/<cache>`, or empty when no `cache:` is set. Cache miss = directory does not exist; harnessed creates only its parent. The same host dir in both modes — container-side it is bind-mounted in, so the cache is shared across stacks. |
+| `HARNESSED_BIN_DIR` | where to land an executable: `~/.local/bin` (container) or the stack's own `tools/<stack>/bin` (host). Use this, not `$UV_TOOL_BIN_DIR`, for portability. |
+| `HARNESSED_HOME_SHIM` | a dir whose `.claude` **is** `$HARNESSED_CONFIG_DIR`, for upstream installers that only know how to install "globally" into `$HOME/.claude`. Run them as `HOME="$HARNESSED_HOME_SHIM" <installer>`. Do NOT create your own temp shim — `install.sh` is rejected if it calls `mktemp -d` for this purpose; use the provided stable path. |
+
+`PROJECT_DIR` and friends are **absent on purpose**: a build has no project. Anything needing
+project context belongs in `setup.script`.
+
+**Shape.** An `install:` takes one or more of these fields:
+
+- `script:` only — the common case; runs in both modes.
+- `script:` **and** `system:` — a partial migration: the script runs in both modes; a Dockerfile
+  step (root, or writes outside harnessed-owned dirs) provides the container-only half. `system:`
+  is printed verbatim at host launch to say what that launch does **not** get.
+- `system:` only — the entire install is root/system-level; nothing is run at host launch except
+  the `system:` warning. A recipe with a `Dockerfile RUN` step but no `system:` fails validation
+  (`validate_container_only_declared`).
+
+**Checksum requirement.** An `install.sh` that fetches a binary must verify a checksum before using
+it. The assembler does not enforce this syntactically — it is a recipe-authoring obligation.
+
+**Writes outside harnessed-owned dirs.** A recipe whose install writes outside the harnessed-managed
+dirs (e.g. into the user's home or system paths) must document the removal procedure in its README.
+
+**Precedence:** inherited env → recipe `env:` → install contract. The contract variables always win.
+
+#### Worked example
+
+[`catalog/recipes/superpowers/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/superpowers/recipe.yaml) is the
+reference. It installs 14 upstream skills via a bash script in both modes, with a `cache:` key so
+the host does not re-clone on every launch:
+
+```yaml
+install:
+  script: install.sh
+  cache: v6.0.3
+```
+
+The `cache:` value is a pinned ref (here the upstream version tag). The script checks
+`$HARNESSED_INSTALL_CACHE` — if the directory exists, it skips the fetch and copies from the cache;
+if it does not, it fetches, populates the cache, and copies. Floating refs (`cache: main`,
+`cache: latest`) are rejected at parse time.
+
+[`catalog/recipes/context-mode/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/context-mode/recipe.yaml) shows
+a mixed `install:` — the script covers the omp-plugin install (container + omp only) while the
+binary is delivered by `tools:` in both modes. No `cache:` because `omp plugin install` fetches
+in one step with nowhere to point a content cache, and no `system:` because nothing needs root.
+
+### Agent environment (`env:`)
+
+`env:` declares environment variables delivered to the **running agent** in both modes (container
+launch and host launch). It is distinct from `mcp.servers[].env`, which is per-MCP-server.
+
+```yaml
+env:
+  SUPERPOWERS_DISABLE_TELEMETRY: "1"          # literal value
+  CONTEXT_MODE_DIR: "{persist:.context-mode}" # template: resolves per mode
+  BEADS_DIR: "{persist:.beads}"
+```
+
+**Why `env:` and not a script export?** A script `export` dies with the script that ran it. `env:`
+is the one recipe deliverable that survives into the running agent process.
+
+**Template form `{persist:.<name>}`:** resolves to the correct absolute path for the named `persist:`
+entry — the bind-mount target (`~/<name>`) inside the container, or the real
+`$XDG_DATA_HOME/harnessed/persist/<recipe>/<hash>/<name>` path on a host launch. Use this instead
+of hardcoding either path; the two modes genuinely disagree, and a hardcoded container path is wrong
+on a host launch.
+
+**Precedence in both modes:** `env:` beats a resolved secret of the same name (mirroring `-e` beating
+`--env-file` in podman). A resolved secret beats a value already in your shell.
+
 ### Recipe conflicts (`conflicts:`)
 
 Some recipes are mutually exclusive — most commonly, two recipes that each claim to be the agent's
@@ -329,10 +448,7 @@ touched) if two conflicting recipes are both present. The check is **symmetric**
 declaring the other is enough; you don't need to add `conflicts:` to both sides, though doing so
 makes the incompatibility discoverable from either recipe's file.
 
-Worked example: [`catalog/recipes/beads/recipe.yaml`](../../catalog/recipes/beads/recipe.yaml) and
-[`catalog/recipes/agent-carnet/recipe.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/agent-carnet/recipe.yaml) each
-declare `conflicts: [agent-carnet]` / `conflicts: [beads]` — both are persistent-memory tools that
-instruct the agent to treat themselves as the sole memory store.
+The motivating case is two persistent-memory tools that each instruct the agent to use them as the sole memory store. `beads/stealth` and a second memory recipe both ship rules telling the agent to use them exclusively — combining them in one stack doesn't fail to build, but silently gives the agent contradictory workflow instructions. `conflicts:` on either side catches that at schema-parse time, before any container is touched.
 
 ## Worked example 1: the `time` recipe (stdio MCP + a standalone skill)
 
@@ -566,7 +682,7 @@ harnessed claude_openbrain
 harnessed test  claude_openbrain      # ✓ openbrain (mcp) connected
 ```
 
-> The committed [`claude_openbrain-example`](../../catalog/stacks/claude_openbrain-example/stack.yaml)
+> The committed [`openbrain-example`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/stacks/openbrain-example/stack.yaml)
 > stack documents this shape. Its URL is a placeholder, so it assembles (and the fast assembly test
 > covers it) but is excluded from the live capability sweep — there is no real endpoint to connect to.
 

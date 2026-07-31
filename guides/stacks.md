@@ -1,11 +1,13 @@
 # Composing stacks
 
-A **stack** is a manifest (`catalog/stacks/<name>/stack.yaml`) that composes **one** harness with a chosen
-set of recipes (and optional shared services). A running stack is a podman pod — harness
-container + hatago + any declared services — composed at runtime, not baked at build time (`FROM`
-can't union sibling systems; design §3, §6).
+A **stack** is a manifest (`catalog/stacks/<name>/stack.yaml`) that composes a chosen set of recipes
+(and optional shared services). It is **harness-free**: the harness is a required positional chosen
+at build/run time (`harnessed <stack> <harness>`), so the same stack runs on claude, omp, or any
+other harness, materialized into per-harness images and pods. A running stack is a podman pod —
+harness container + hatago + any declared services — composed at runtime, not baked at build time
+(`FROM` can't union sibling systems; design §3, §6).
 
-For the *why* (why one harness per stack, the runtime-pod model), read
+For the *why* (the runtime-pod model, and why the harness is not a stack property), read
 [docs/harnessed-design.md §2 & §12](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design). This guide shows the *how* with worked
 examples from this repo's `catalog/stacks/`.
 
@@ -29,19 +31,38 @@ Key fields:
 
 ```yaml
 name: <stack>                     # required
-harness: claude                   # claude | omp  (exactly one)
+harnesses: [claude]               # optional — harnesses to build when no explicit harness is given
 recipes: [a, b, c]                # list of catalog/recipes/ to compose
 services: [ping]                  # optional — shared sidecars to attach (auto-started on launch)
 permissions: yolo                 # optional — prompt | auto (default) | yolo (writes skip-permission config)
+instructions: |                   # optional — identity text emitted to .claude/CLAUDE.md at assemble time
+  You are a <role> agent.
 state:                            # optional
   persist: true                   # default; `--fresh` overrides at runtime
   session_state: host             # host (default — sessions persist, inspectable) | volume
+extends: <stack>                  # optional — inherit from a named base stack; see the extending-stacks guide
 ```
 
 Notes:
 
-- **One harness per stack** (design §8). `claude` mounts the profile natively; `omp` consumes the
-  *same* Claude-canonical profile via `claude-hooks-bridge` — no re-authoring needed for either.
+- **The harness is a run-time argument**, not a stack property: `harnessed <stack> <harness>`. The
+  optional `harnesses:` list is a build-time convenience — `harnessed build <stack>` with no explicit
+  harness builds every harness listed there; `harnessed build` (no stack) includes these pairs in its
+  reconciliation sweep. Note: `harness:` (singular) is **rejected** by the schema validator with a
+  suggestion to use `harnesses:`.
+- **`instructions:`** is the stack's identity text, emitted into the assembled profile at build time.
+  For the `claude` harness it lands in `.claude/CLAUDE.md` (Claude Code's project instructions file);
+  for `omp` it is emitted as an identity block in APPEND_SYSTEM.md; for `codex` it becomes
+  `~/.codex/AGENTS.md`. A stack without `instructions:` leaves the harness's built-in defaults
+  untouched. `instructions:` is a single text block, not concatenated with recipe `rules:` files
+  (which fan into `.claude/rules/` separately).
+- **`extends:`** names a base stack to inherit from. Union-merged fields: `recipes`, `services`,
+  `harnesses`, `ssh_keys` (parent's entries first, then the child's, de-duped). Everything else is
+  a child-wins override or inherited when omitted. See the
+  [extending-stacks guide](https://github.com/drmikecrowe/harnessed/wiki/extending-stacks) for
+  full merge semantics.
+- **`claude`** mounts the profile natively; **`omp`** consumes the *same* Claude-canonical profile
+  via `claude-hooks-bridge` — no re-authoring needed for either harness.
 - **`session_state: volume` isolates a stack's history instead of sharing it with the host —
   usually not what you want.** The governing design principle across harnessed is to containerize
   the *configuration* (skills, MCP servers, rules), not the *storage*: your conversations, usage,
@@ -54,41 +75,45 @@ Notes:
   isolation.
 - Only the fields you exercise are required; the assembler parses the rest forward.
 
-## Worked example 1: `claude_time` (claude, one recipe)
+## Worked example 1: `gsd-core_repowise` (harness-agnostic, two recipes)
 
-[`catalog/stacks/claude_time/stack.yaml`](../../catalog/stacks/claude_time/stack.yaml) is the smallest
-end-to-end slice:
+[`catalog/stacks/gsd-core_repowise/stack.yaml`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/stacks/gsd-core_repowise/stack.yaml)
+is the smallest general-purpose shipped example — two recipes, no services, no harness pin:
 
 ```yaml
-name: claude_time
-harness: claude       # claude | omp  (exactly one)
-recipes: [time]
+name: gsd-core_repowise
+recipes: [repowise, gsd-core]
+services: []
 ```
 
-The full lifecycle:
+The full lifecycle (harness chosen at run time):
 
 ```bash
-harnessed build claude_time      # assemble → scan → build hatago → image scan
-harnessed claude_time            # launch the pod (harness + hatago), attach
-harnessed test claude_time       # capability report: ✓ time (mcp), ✓ time-helper (skill)
+harnessed build gsd-core_repowise claude  # assemble → scan → build hatago → image scan
+harnessed gsd-core_repowise claude        # launch the pod (harness + hatago), attach
+harnessed test gsd-core_repowise claude   # capability report for this harness
 ```
 
-`harnessed build` emits the `$XDG_DATA_HOME/harnessed/profiles/claude_time/` tree (assembled from `catalog/recipes/time`) and builds
-the hatago image. `harnessed claude_time` composes the pod and attaches; `harnessed test` brings the
-instance up `--fresh` headless and asserts the manifest's declared capabilities are live (design
+`harnessed build` emits the `$XDG_DATA_HOME/harnessed/profiles/gsd-core_repowise/claude/` tree
+(assembled from `catalog/recipes/repowise` and `catalog/recipes/gsd-core`) and builds the hatago
+image. `harnessed gsd-core_repowise claude` composes the pod and attaches; `harnessed test` brings
+the instance up `--fresh` headless and asserts the manifest's declared capabilities are live (design
 §18). Running an unbuilt stack errors and tells you to `harnessed build` first.
 
-## Worked example 2: `claude_ping_time` (a stack with a shared service)
+## Worked example 2: `ping_time` (a stack with a shared service)
 
-An illustrative `claude_ping_time` stack (scaffold it with `harnessed new`, below) composes a stdio
+An illustrative `ping_time` stack (scaffold it with `harnessed new`, below) composes a stdio
 recipe (`time`) with a service-ref recipe (`ping`) and attaches a shared sidecar:
 
 ```yaml
-name: claude_ping_time
-harness: claude
+name: ping_time
 recipes: [time, ping]
 services: [ping]
 ```
+
+The manifest names no harness — `harnessed ping_time claude` and `harnessed ping_time omp` run this
+same stack. A stack whose name collides with a harness name is rejected outright, which is why this
+example is `ping_time` and not `claude_ping_time`.
 
 - `recipes: [time, ping]` — the assembler composes **two** recipes into one profile: the `time` stdio
   server (hatago child) **and** the `ping` network-native server (hatago URL-proxy). The capability
@@ -99,27 +124,30 @@ services: [ping]
 
 Authoring the sidecar itself is covered in the [service-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/service-authoring).
 
-> Other stacks in this repo follow the same shape: [`catalog/stacks/claude_gstack_ping_time_greet`](../../catalog/stacks/claude_gstack_ping_time_greet/stack.yaml)
-> (three recipes on claude — proves multi-recipe composition) and [`catalog/stacks/omp_gstack_ping_time_greet`](../../catalog/stacks/omp_gstack_ping_time_greet/stack.yaml)
-> (the same recipes on the `omp` harness via the bridge — proves one canonical profile runs on
-> either harness).
+> [`catalog/stacks/gsd-core_repowise`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/stacks/gsd-core_repowise/stack.yaml)
+> composes two recipes (`repowise`, `gsd-core`) with no harness pin — `harnessed
+> gsd-core_repowise claude` and `harnessed gsd-core_repowise omp` both build from the same
+> manifest, proving that one canonical profile runs on either harness.
 
 ## Scaffolding a new stack
 
-`harnessed new` (CLI-02) writes a manifest for you — validating the harness and refusing to
-overwrite an existing stack:
+`harnessed new` writes a manifest for you, refusing to overwrite an existing stack:
 
 ```bash
-harnessed new my-stack --harness claude --recipes time,greet
+harnessed new my-stack --recipes time,greet
 # → writes catalog/stacks/my-stack/stack.yaml:
 #   name: my-stack
-#   harness: claude
-#   recipes: [time, greet]
+#   recipes:
+#     - time
+#     - greet
+#   services: []
 ```
 
-`--harness` must be `claude` or `omp` (hard error otherwise). Recipes need not pre-exist yet —
-`harnessed new` **warns** (not fails) if a recipe dir is missing, so you can author the stack first
-and the recipes after.
+There is no `--harness` flag: the harness is a run-time positional, not a stack property. What the
+command *does* reject is a stack **named** after a harness (`harnessed new claude` fails), since that
+name would be ambiguous on the command line.
+
+`--recipes` is optional; omitting it scaffolds an empty `recipes: []` you fill in by hand.
 
 ## Build + run lifecycle
 
@@ -140,6 +168,7 @@ the [troubleshooting guide](https://github.com/drmikecrowe/harnessed/wiki/troubl
 ## See also
 
 - [docs/harnessed-design.md §2 & §12](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* (the stack model, the stack manifest, state).
+- [Extending stacks](https://github.com/drmikecrowe/harnessed/wiki/extending-stacks) — `extends:` inheritance: merge semantics, chain resolution, security constraints.
 - [Recipe-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — author the recipes a stack composes.
 - [Service-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/service-authoring) — author the sidecars a stack attaches.
 - [`src/harnessed/schema.py`](https://github.com/drmikecrowe/harnessed/blob/main/src/harnessed/schema.py) — the typed `Stack` model.

@@ -34,6 +34,7 @@ pinned commit and no pointer-bump PR. Refresh it with `git -C docs pull`.
 - [Container filesystem layout](https://github.com/drmikecrowe/harnessed/wiki/container-filesystem)
 - [Git hooks](https://github.com/drmikecrowe/harnessed/wiki/git-hooks)
 - [Troubleshooting](https://github.com/drmikecrowe/harnessed/wiki/troubleshooting)
+- [Pin management (`harnessed update`)](https://github.com/drmikecrowe/harnessed/wiki/harnessed-update)
 
 ## Codebase map
 
@@ -50,9 +51,7 @@ reference. Regenerate periodically rather than hand-editing.
 
 ## Planning & roadmap
 
-- **[ROADMAP](https://github.com/drmikecrowe/harnessed/wiki/ROADMAP)** — the living status/decision-history doc: what shipped, why work was
-  sequenced this way, open decisions. Ranked open work itself now lives in `bd` (this project's
-  issue tracker) — see `bd ready` / `bd list --status=open`, not a markdown list here.
+- Open work: `bd ready` / `bd list --status=open` (this project's issue tracker, not a wiki doc).
 - `done/` — closed-out planning docs kept for an audit trail. The wiki has no directory listing;
   each is its own page (e.g.
   [2026-06-29-startup-hooks](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-startup-hooks)).

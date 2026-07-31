@@ -234,6 +234,57 @@ If the value is missing where you expected it, check that:
 - No recipe in the stack declares the same key in its `env:` — a recipe declaration wins over a
   resolved secret in both modes, so the value you see may be the recipe's, not the schema's.
 
+## Claude authentication
+
+Claude Code inside a container needs credentials. There are two paths; one supersedes the other.
+
+### Primary: `CLAUDE_CODE_OAUTH_TOKEN`
+
+`CLAUDE_CODE_OAUTH_TOKEN` is the **supported** way to authenticate a containerized Claude Code.
+Obtain it once with `claude setup-token` (generates a long-lived, ~1-year token). Because the token
+never expires mid-session, it needs no in-container refresh — which is what makes the credential-file
+approach below unnecessary.
+
+Supply it via one of these routes (in precedence order within that set):
+
+1. **`--env-file` via varlock/1Password** — the recommended route. Store the token in 1Password,
+   declare it in `~/.config/harnessed/.env.schema`:
+   ```
+   CLAUDE_CODE_OAUTH_TOKEN=op(op://Private/ClaudeCode/token)
+   ```
+   It is long-lived, so it belongs in a secret store rather than a shell profile.
+
+2. **Host environment** — `export CLAUDE_CODE_OAUTH_TOKEN=<token>` in your shell. The launcher
+   forwards it as a bare `-e CLAUDE_CODE_OAUTH_TOKEN` so the value never appears on the process
+   command line. Less secure than the secret-store route because it is visible in `env`.
+
+When either supply route is detected, the credential-file mount described below is **skipped
+entirely** — nothing from `~/.claude/.credentials.json` is copied into the container.
+
+The token applies only to the `claude` and `omp` harnesses; other harnesses do not authenticate
+Claude Code and need neither path.
+
+### Fallback: `.credentials.json` mount (legacy)
+
+Hosts that have not yet run `claude setup-token` fall back to a per-instance copy of
+`~/.claude/.credentials.json`, mounted rw into the container. This path:
+
+- **Warns on every launch.** The launcher prints a message naming the fix:
+  `claude setup-token` → store as `CLAUDE_CODE_OAUTH_TOKEN`.
+- **Re-seeds on expiry.** If the seeded copy has expired, harnessed re-copies from the host's
+  current credentials before launching. The original one-time seed (which could silently leave an
+  instance permanently logged out after its copy aged) is gone.
+- **Cannot be made correct long-term.** Host and container refresh their copies independently;
+  concurrent refresh-token rotation is undocumented, so divergence is a matter of time.
+
+The mount is in `launcher.py:_claude_creds_seed_mount`. It is skipped when
+`_claude_oauth_token_configured` returns true (token present in host env or in a resolved
+`--env-file`).
+
+**Migration.** Run `claude setup-token` once, store the result in 1Password under a
+`CLAUDE_CODE_OAUTH_TOKEN` field, declare it in `~/.config/harnessed/.env.schema`. The mount
+disappears on the next launch.
+
 ## See also
 
 - [docs/harnessed-design.md §16](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design#16-proposed-secrets--varlock--1password-optional) — the design rationale (the *why*).

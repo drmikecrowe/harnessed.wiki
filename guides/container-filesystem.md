@@ -6,9 +6,9 @@ the container, diagnose mount problems, and author `persist:` / `init:` entries 
 
 Two invariants govern all mounts:
 
-1. **Profile is assembled ahead of time.** Nothing in `$XDG_DATA_HOME/harnessed/profiles/<stack>/`
+1. **Profile is assembled ahead of time.** Nothing in `$XDG_DATA_HOME/harnessed/profiles/<stack>/<harness>/`
    is resolved, templated, or patched at container start — what `harnessed build` wrote is what the
-   container sees, byte-for-byte.
+   container sees.
 2. **No secrets baked into images, and credentials never resolved by `harnessed build`.** Every
    secret surface (`.credentials.json`, SSH agent socket, opt-in git credentials) reaches the
    container only at launch time, as a bind-mount or env-file, and only when the host-side file
@@ -30,25 +30,42 @@ Two invariants govern all mounts:
 
 ---
 
-## Profile mounts (read-only)
+## Per-stack volumes (agent config + tools)
 
-Assembled by `harnessed build` into `$XDG_DATA_HOME/harnessed/profiles/<stack>/`.
-All mounts below are **read-only** (`ro`). Only harnesses that actually consume each file
-receive the mount (claude/omp/opencode for the `.claude/` tree; claude-only for `.mcp.json`).
+`harnessed build` and `harnessed launch` both call `_ensure_stack_volumes`, which composes two
+named podman volumes for each `(stack, harness)` pair and runs recipe `tools:`/`install:` scripts
+into them. The volumes are fingerprint-gated: when the stack's recipe closure and image are
+unchanged, the existing volume content is reused and installs are skipped.
+
+### Config volume — `harnessed-cfg-<harness>-<stack>` → `$HOME/.claude`
+
+Mounted at `$HOME/.claude` for the `claude`, `omp`, and `opencode` harnesses. This volume is
+**composed**, not layered: podman's copy-up lifts the image's own `~/.claude` content into the
+volume first, then the assembled profile content (skills, commands, agents, hooks, rules,
+CLAUDE.md, settings.json) goes on top. The result is a single unified tree — there are no
+per-subdirectory bind-mounts that could shadow installer-written content.
+
+The fingerprint is written into the volume after a successful populate and checked before the
+next one. A changed stack starts from an **empty** config volume (so a removed recipe's skills
+and commands do not persist), while the tools volume is kept (mise installs are declarative and
+incremental).
+
+### Tools volume — `harnessed-tools-<harness>-<stack>` → `$HOME/.local`
+
+Mounted at `$HOME/.local` for all harnesses. Receives mise tool installs, pnpm shims, and
+anything else `tools:` or `install.script` writes to `~/.local`. Kept across stack changes
+(re-downloaded only when a tool version or script changes).
+
+### `.mcp.json` — profile bind-mount (claude only)
 
 | Host path | Container path | Notes |
 |-----------|----------------|-------|
-| `profiles/<stack>/.mcp.json` | `$HOME/.mcp.json` | claude only; passed to `--mcp-config` |
-| `profiles/<stack>/settings.json` | `$HOME/.claude/settings.json` | claude, omp, opencode |
-| `profiles/<stack>/.claude/skills/` | `$HOME/.claude/skills/` | claude, omp, opencode |
-| `profiles/<stack>/.claude/commands/` | `$HOME/.claude/commands/` | claude, omp, opencode |
-| `profiles/<stack>/.claude/agents/` | `$HOME/.claude/agents/` | claude, omp, opencode |
-| `profiles/<stack>/.claude/hooks/` | `$HOME/.claude/hooks/` | claude, omp, opencode |
-| `profiles/<stack>/.claude/rules/` | `$HOME/.claude/rules/` | claude, omp, opencode |
-| `profiles/<stack>/hatago.config.json` | `$HOME/hatago.config.json` | all harnesses |
+| `profiles/<stack>/<harness>/.mcp.json` | `$HOME/.mcp.json` | claude only; passed to `--mcp-config` |
 
-where `profiles/` expands to `$XDG_DATA_HOME/harnessed/profiles/` (defaults to
-`~/.local/share/harnessed/profiles/`).
+`profiles/` expands to `$XDG_DATA_HOME/harnessed/profiles/` (defaults to
+`~/.local/share/harnessed/profiles/`). The `.mcp.json` is assembled by `harnessed build` and
+bind-mounted read-only; it is not part of the config volume because the hatago hub endpoint
+is resolved at launch time, not at build time.
 
 ---
 

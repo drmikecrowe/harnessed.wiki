@@ -1,368 +1,316 @@
-# harnessed — Codebase Architecture
+# Architecture
 
-Generated codebase map. The authoritative vocabulary (agent/recipe/service/stack/catalog) is in
-`ARCHITECTURE.md` at the repo root. This document covers **how the code is structured**, **how data
-flows**, and **where the key abstractions live**.
+**Analysis Date:** 2026-07-31
 
----
+## Pattern
 
-## Pattern: emit-only assembly + host-native build
+Layered CLI pipeline: parse → assemble (emit-only) → image build → volume population → launch. All orchestration is in-process Python on the host; podman is driven via subprocess. No daemon socket, no tool container.
 
-The core architectural invariant: **assembly is pure in-process file emission; nothing in the
-assembler touches a container runtime**. The sequence is:
+## Entry Points
+
+Two CLI entry points, both installed by `pyproject.toml`:
+
+- `harnessed` — `src/harnessed/launcher.py:main()` — the user-facing CLI (Typer). Handles `build`, `launch`, `host-run`, `test`, `new`, `svc`, `update`, `scan`, `rescan`, `install`, `uninstall`, `list`, `stop`, `rm`, `prune`, `clean`, `aws-sso`, `host-gc`, `volume-gc`.
+- `harnessed-tools` — `src/harnessed/cli.py:main()` — the build-time-only assembler (argparse). Invoked in-process by `harnessed build` and also usable standalone. Subcommands: `assemble`, `test`, `scan-image-online`, `persist-list`, `persist-prune`.
+
+## Layers
+
+### 1. Schema / Parsing (`schema.py`)
+
+Pure reading: loads YAML manifests into typed dataclasses. No I/O except reading files; never invokes podman.
+
+Key dataclasses (all in `src/harnessed/schema.py`):
+
+| Class | Purpose |
+|---|---|
+| `Recipe` | Parsed `recipe.yaml`: name, `servers` (list of `McpServer`), `skills`, `commands`, `rules`, `persist` (`PersistSpec`), `install` (`InstallSpec`), `setup` (`SetupSpec`), `hooks`, `env`, `expect` (`Expect`), `tools`, `egress` |
+| `Stack` | Parsed `stack.yaml`: name, recipes (names), services (names), `instructions`, `ssh_keys`, `permissions`, optional `extends` (resolved transitively) |
+| `ServiceDef` | Parsed `service.yaml`: name, port, scope (`global`/`project`), socket, data dir, `client_env` |
+| `Agent` | Parsed `agent.yaml`: name, image |
+| `McpServer` | One MCP entry in a recipe's `mcp:` block: `name`, optional `command`/`args` (stdio child) or `url` (network-native), `transport`, `service` (reference to a ServiceDef), `url_env`, `env`, `headers` |
+| `PersistEntry` / `PersistSpec` | One persist entry (scope × location × name/path × vcs) and the collection from a recipe |
+| `InstallSpec` | `install:` block: `script` path, `system` reason (prose), `cache` key |
+| `SetupSpec` / `SetupConfigItem` | `setup:` block: `script` path, `condition` (bash expression), `config` items (prompted key/value pairs), `note` |
+| `Expect` | What the capability oracle probes after a build: skills/commands/plugins/mcp names |
+| `Capabilities` | Union of assembler-visible + `expect:` declared capabilities; the test oracle |
+| `InitSpec` | `init:` block: `run` (sourced bash snippet, runs inside the attach shell before the harness command) |
+| `HookCommand` | One hook command: `matcher`, `command`, `skip_harnesses` |
+| `FileExt` | A `skills/` or `commands/` or `rules/` directory entry |
+
+Catalog resolution:
+- `load_stack_with_recipes(root, name)` → `load_stack()` → `_resolve_stack_extends()` (recursive `extends:`) → `load_recipe()` for each recipe
+- `root=None` → multi-root resolution via `paths.catalog_roots()` (user overlay first); `root=<path>` → single-root (used by tests with fixtures)
+- Variety refs (`beads/stealth`) map to `catalog/recipes/beads/stealth/` via `paths.catalog_relpath()`
+- Unknown recipe fields generate a Levenshtein typo suggestion; raise `SchemaError` in strict mode
+
+Validation (all in `schema.py`, called from `assemble.assemble()`):
+- `validate_no_raw_npm` — rejects `npm`/`npx` in manifests and vendored `package.json` scripts
+- `validate_pin` — rejects `@latest`, `--branch main/master`, `:latest` in recipe Dockerfiles
+- `validate_container_only_declared` — requires `system:` when a Dockerfile has a `RUN` but install.sh was migrated out
+- `validate_no_claude_writes` — rejects `~/.claude` writes in Dockerfiles (invisible to host-run; shadowed by volume mount in container)
+- `validate_install_script` / `validate_setup_script` — lint the script files (same npm/pin rules applied)
+- `validate_init_no_exit` — rejects `exit` in `init.run` (sourced into the shell; an `exit` kills it)
+
+### 2. Assembly (`assemble.py` + `emit.py` + `synclinks.py`)
+
+Pure file emission — no podman, no daemon. Orchestrated by `assemble.assemble()` (`src/harnessed/assemble.py:106`):
 
 ```
-catalog YAML files
-  → schema.py (parse into typed Python dataclasses)
-  → assemble.py (orchestrate: merge servers, detect collisions)
-  → emit.py (write profile artifacts to disk)
-  → [launcher.py calls podman build on the emitted artifacts]
-  → [launcher.py calls podman run to start the pod]
+assemble(root, stack_name, build_dir, harness)
+  → load_stack_with_recipes()       # schema layer: parse + validate manifests
+  → validate_*()                    # fail-fast lint (npm, pins, container-only, claude-writes)
+  → _resolve_service_servers()      # service: refs → http://host.containers.internal:<port>/mcp
+  → _merge_servers()                # collect all MCP servers; fail-fast on name collisions
+  → emit.reset_profile()            # wipe and recreate profile_dir under build_dir/profiles/<stack>/<harness>/
+  → emit.write_mcp_json()           # .mcp.json: ONE entry → hatago endpoint (port 3535)
+  → emit.write_settings_json()      # settings.json floor: permissions, hook commands, env
+  → emit.write_hatago_config()      # hatago.config.json: all MCP servers the hub must proxy/spawn
+  → emit.write_derived_dockerfile() # Dockerfile.harnessed-<stack>: ARG HARNESS + recipe bodies
+  → LinkSyncer.fan()                # copy skills/commands/rules into .claude/{skills,commands,rules}/
+  → emit.write_claude_md() / ...    # harness-specific identity file from stack.instructions
+  → staleness.write_stamp()         # .build-stamp: SHA-256 of harnessed version + stack + recipe inputs
+  → return AssembleResult
 ```
 
-This means `assemble.py` + `emit.py` can run in any Python environment, are unit-testable without
-containers, and regenerate a deterministic profile from the same inputs.
+`emit.py` writers:
+- `write_mcp_json` — `{"mcpServers": {"hatago": {"type": "http", "url": "http://localhost:3535/mcp"}}}` — the harness sees ONLY the hatago hub, never individual MCP servers directly
+- `write_hatago_config` — every recipe's MCP servers, so hatago can proxy or spawn them
+- `write_derived_dockerfile` — concatenates `ARG HARNESS=<h>` then recipe Dockerfile bodies in order; a bare `ARG HARNESS` line is the scope anchor (`_ARG_HARNESS_RE`) that later blocks can branch on via `${HARNESS}`
+- `write_settings_json` — emits a "floor" settings.json merged post-build with the image-baked file
+- Identity writers per harness: `write_claude_md` (claude → `.claude/CLAUDE.md`), `write_antigravity_identity` (agy → `.gemini/GEMINI.md` + `settings.json`), `write_codex_agents_md` (codex → `.codex/AGENTS.md`, inlines rules because codex has no directory-rules primitive), `write_omp_identity` (omp → delimiter-marked blocks in shared `~/.omp/agent`)
+- `write_opencode_persona` — stack instructions as opencode custom-agent prompt file (`opencode/prompts/<agent_name>.md`)
 
----
+`synclinks.py:LinkSyncer`:
+- `add_recipe(recipe)` registers skill/command/rule paths and detects collisions (`CollisionError`)
+- `fan(profile_dir/.claude)` copies the registered tree — fail-fast if two recipes declare the same harness-native name
 
-## Entry points
+`staleness.py`:
+- `compute_stamp()` — SHA-256 of harnessed version + scheme number + `stack.yaml` bytes + every file under every recipe dir (sorted by relative path — deterministic, independent of resolution order)
+- `check_profile_fresh()` — called at launch/host-run: re-resolves recipes (existence check) then stamp comparison; raises `StaleProfileError` if mismatch
 
-Two separate CLI binaries, one Python package:
+### 3. Image Build (`launcher.py`)
 
-### `harnessed` — the launcher (`src/harnessed/launcher.py`)
+Orchestrated by `launcher._build_stack()` (called from `@app.command("build")`):
 
-Installed as the primary CLI. Built with **Typer**. Drives the full lifecycle:
-
-- `harnessed build <stack>` — assemble (in-process) + `podman build` the derived image.
-- `harnessed <stack>` (default launch) — launch the pod; re-attaches running instances.
-- `harnessed init <stack>` — run one-time per-recipe init containers.
-- `harnessed new`, `harnessed list`, `harnessed test`, `harnessed rescan` — scaffolding and tooling.
-
-The launcher is the **only** component that invokes `podman`/`docker`.
-
-```python
-# src/harnessed/launcher.py — Typer app
-app = typer.Typer(name="harnessed", ...)
-
-@app.command()
-def build(stack: str, ...): ...
-
-@app.command()
-def launch(stack: str, ...): ...
+```
+harnessed build <stack> <harness>
+  → assemble()                       # profile dir emitted under a staged build context
+  → _build_base_image()              # podman build Dockerfile.harnessed-base (hatago baked in-container)
+  → _ensure_harness_image()          # podman build Dockerfile.harnessed-<harness> if not already current
+  → _build_derived_image()           # podman build Dockerfile.harnessed-<stack> (if any recipe has a Dockerfile)
+  → _ensure_stack_volumes()          # fingerprint-gated: run installs into per-stack named volumes
+  → _scan_image()                    # osv-scanner + pip-audit (skipped with HARNESSED_NO_SCANS)
 ```
 
-### `harnessed-tools` — the emit-only assembler (`src/harnessed/cli.py`)
+Key details:
+- `_staged_build_context()` — copies `catalog/` into a temp dir before calling `podman build`; prevents `.git`/`.venv`/`node_modules` from shipping to the daemon and avoids "symlink escapes context" rejection
+- `_build_derived_image()` — stamps the image with label `harnessed.recipe-hash` (output of `compute_recipe_hash()`); a later reconciliation pass compares this against `podman inspect` to skip unnecessary rebuilds
+- `_ensure_stack_volumes()` — creates two podman named volumes (`harnessed-cfg-<harness>-<stack>` mapping to `~/.claude` and `harnessed-tools-<harness>-<stack>` mapping to `~/.local`); fingerprint-gated; calls `_run_container_installs()` which runs each recipe's `install.sh` inside a throwaway container writing to those volumes
 
-A minimal `argparse`-based CLI. Used internally by `harnessed build`, but also runnable standalone
-(e.g. in CI to assemble without launching). Subcommands:
+### 4. Launch — Container Backend (`launcher.py`)
 
-- `assemble <stack> --build-dir <dir>` — emit profile artifacts only, no podman.
-- `test <stack>` — capability test: launch headless, diff declared vs live capabilities.
-- `scan <stack>` — source/Python supply-chain scan of recipe dirs + emitted profile.
-- `scan-image <archive>` — image-archive scan via osv-scanner.
-- `scan-image-online <archive>` — same, using the live osv.dev DB (for nightly re-scans).
-- `scan-snyk-container <image>` — Snyk container scan (token-gated, warns without `SNYK_TOKEN`).
-- `persist-list`, `persist-prune` — manage per-project persist dirs.
+`@app.command("launch")` → `launcher.launch()` → `launcher._attach()`:
 
----
-
-## Data flow: recipe.yaml → running container
-
-### 1. Parse (schema.py)
-
-`schema.py` parses catalog YAML files into typed Python dataclasses. The three key loaders are:
-
-```python
-load_stack(stack_dir: Path) -> Stack
-load_stack_with_recipes(root, stack_name, strict=False) -> tuple[Stack, list[Recipe]]
-load_agent(harness: str) -> Agent
-load_service(root, name: str) -> Service
+```
+harnessed launch <stack> <harness> [project-path]
+  → check_profile_fresh()            # staleness guard — raises if recipe sources changed
+  → _ensure_services()               # start global/project service containers (idempotent)
+  → _ensure_stack_volumes()          # fingerprint-gated install phase
+  → podman pod create                # create pod named after instance_name()
+  → podman run --pod …               # start agent container with volumes + bind mounts
+  → _wait_hatago()                   # poll port 3535 until hatago is ready (30 s timeout)
+  → _run_container_setups()          # podman exec: setup.sh scripts (have project context)
+  → _apply_firewall()                # egress-firewall.sh with allowed domains
+  → _prompt_setup_notices()          # display applicable setup notices to user
+  → os.execvp(podman exec …)         # attach: claude/omp/opencode/agy/codex command
 ```
 
-Key dataclasses:
+Volumes mounted into the agent container:
+- `harnessed-cfg-<harness>-<stack>` → `/home/harnessed/.claude` (profile + installed skill content)
+- `harnessed-tools-<harness>-<stack>` → `/home/harnessed/.local` (tool binaries)
+- project dir bind-mounted at its host path (auto-widened to bare-repo container for sibling worktree visibility — `_resolve_mount_path`)
+- recipe persist dirs bound per `PersistSpec` entries (`_persist_mounts`)
 
-| Class | Source | Purpose |
-|---|---|---|
-| `Stack` | `stacks/<name>/stack.yaml` | Links a harness + list of recipe names |
-| `Recipe` | `recipes/<name>/recipe.yaml` | Capability bundle: servers, skills, commands, persist, init |
-| `McpServer` | `recipe.mcp.servers[]` | One MCP server: stdio child or network URL |
-| `Agent` | `agents/<name>/agent.yaml` | Container image + Dockerfile for a harness |
-| `Service` | `services/<name>/service.yaml` | Shared sidecar: image + port |
-| `Expect` | `recipe.expect` | What a Dockerfile-delivered recipe declares for the capability test |
-| `PersistSpec` | `recipe.persist[]` | Per-recipe bind-mount declarations |
-| `InitSpec` | `recipe.init` | One-time init command + idempotency marker |
+Instance naming: `harnessed-<harness>-<stack>-<sha1[:8](project_path)>` (see `paths.instance_name`). Stable, project-specific, no collision between stacks or projects.
 
-Catalog resolution is done by `paths.find_in_catalog(kind, name)`, which searches the user overlay
-(`~/.config/harnessed/catalog`) before the repo `catalog/` — user wins on name clash.
+Service management (`_ensure_services`): `scope: global` services are host-published on stable ports registered in `$XDG_DATA_HOME/harnessed/svc-ports.json`; `scope: project` services use unix sockets inside the persist data dir — reached by all containers via the same bind mount, no port allocation, no cross-namespace TCP.
 
-### 2. Assemble (assemble.py)
+Harness attach commands (defined in `_HARNESS_ATTACH_CMD`, `src/harnessed/launcher.py`):
+- `claude` — `claude --mcp-config '/home/harnessed/.mcp.json' --strict-mcp-config`
+- `omp` — `omp [--session-dir …]` (session dir pinned to host key to align with host sessions)
+- `opencode` — `opencode [--agent <name>]` (agent name only when stack has `instructions:`)
+- `antigravity` — `agy`
+- `codex` — `codex`
 
-`assemble(root, stack_name, build_dir, strict=False) -> AssembleResult`
+### 5. Launch — Host Backend (`launcher.py`)
 
-The orchestration function. In order:
+`@app.command("host-run")` → `launcher.host_run()` → `launcher._launch_host()`:
 
-1. Calls `load_stack_with_recipes` to get the `Stack` + all `Recipe` objects.
-2. Validates each recipe: rejects raw `npm`/`npx` (`validate_no_raw_npm`) and floating Dockerfile
-   pins like `:latest` or `--branch main` (`validate_pin`).
-3. Calls `_merge_servers(recipes)` — collects all `McpServer` objects, fails fast on duplicate
-   server names across recipes.
-4. Calls `_resolve_service_servers(servers, root)` — for servers declared with `service:`, reads
-   the service YAML to get the published port and sets the URL to
-   `http://host.containers.internal:<port>/mcp`.
-5. Calls `emit.*` functions to write the profile to disk.
-6. Uses `LinkSyncer` to fan skills/commands/rules from recipe dirs into the profile `.claude/` tree,
-   failing fast on name collisions.
-
-Return value `AssembleResult` carries:
-- `stack` — the parsed Stack
-- `recipes` — all Recipe objects
-- `profile_dir` — the emitted profile path
-- `servers` — all McpServer objects (network + stdio)
-- `baked` — stdio children only (hatago must bake + spawn these)
-
-### 3. Emit (emit.py)
-
-Pure file-writing. Each function writes exactly one artifact:
-
-| Function | Artifact | Purpose |
-|---|---|---|
-| `reset_profile(profile_dir)` | wipes + recreates the dir | guarantees reproducible build |
-| `write_mcp_json(profile_dir)` | `profiles/<stack>/.mcp.json` | single hatago endpoint for the harness |
-| `write_hatago_config(profile_dir, servers)` | `profiles/<stack>/hatago.config.json` | hatago child/proxy server list |
-| `write_settings_json(profile_dir, servers, recipes)` | `profiles/<stack>/settings.json` | MCP grant + recipe hooks floor |
-| `write_derived_dockerfile(profile_dir, stack, recipes)` | `profiles/<stack>/Dockerfile.harnessed-<stack>` | concatenated recipe layers |
-
-The emitted `.mcp.json` always has exactly ONE entry — the hatago hub:
-
-```json
-{
-  "mcpServers": {
-    "hatago": { "type": "http", "url": "http://localhost:3535/mcp" }
-  }
-}
+```
+harnessed host-run <stack> [harness] [project-path]
+  → check_profile_fresh()
+  → _materialize_host_home()         # fingerprint-gated: rsync profile → host_home; rmtree if stale
+  → _host_run_installs()             # run each recipe's install.sh on the HOST filesystem
+  → _host_run_inits()                # source each recipe's init.run (propagates exported env vars)
+  → _host_run_setups()               # run setup.sh scripts (have project context; run after install)
+  → _share_host_claude_state()       # symlink history/sessions/memories back to shared store
+  → os.environ.update(harnessed_env())  # inject folder-env contract into the process env
+  → os.execvp(harness_binary)        # exec the harness binary (no container)
 ```
 
-The emitted `hatago.config.json` lists every actual MCP server:
+Host-run isolates configuration only: `CLAUDE_CONFIG_DIR` / `PI_CODING_AGENT_DIR` point at the stack's materialized home (`$XDG_DATA_HOME/harnessed/home/<stack>/<harness>/`). The agent runs against the real filesystem and real credentials.
 
-```json
-{
-  "version": 1,
-  "mcpServers": {
-    "time":  { "command": "uvx", "args": ["mcp-server-time"] },
-    "ping":  { "url": "http://host.containers.internal:4040/mcp", "type": "http" }
-  }
-}
+`_materialize_host_home()` is fingerprint-gated on `_host_stack_fingerprint()`: if unchanged, the existing home is reused; if changed, it is wiped and re-populated from the profile dir.
+
+Host-only package manager redirection (set inside `_host_run_installs`): `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `npm_config_prefix` all point into the stack's own tools directory so installs never pollute the user's global prefix.
+
+## Key Abstractions
+
+### Catalog Resolution (`paths.py`)
+
+`paths.catalog_roots()` → `[user_catalog(), harnessed_home()/catalog]` — user overlay wins. `paths.find_in_catalog(kind, name)` walks roots; first existing entry wins. `paths.list_catalog(kind)` enumerates all entries across roots, deduped, supporting recipe family detection (`<family>/<variety>` where the parent dir has no `recipe.yaml`).
+
+`harnessed_home()` (`src/harnessed/paths.py:76`) resolves via `$HARNESSED_DIR` → `<pkg>/catalog/../` (through `src/harnessed/catalog` symlink, with `.resolve()` so the result is always a real directory). The staged build context copies this real dir to avoid symlinks escaping into the podman context.
+
+### Folder-Env Contract
+
+`harnessed_env()` (`src/harnessed/launcher.py`) defines the single set of env vars exposed to all recipe-authored content. Key vars: `HARNESS`, `PROJECT_DIR`, `MAIN_REPO_DIR`, `HARNESSED_GIT_COMMON_DIR`, `HOST_HOME`, `HARNESSED_BIN_DIR`, `HARNESSED_RECIPE_DIR`, `HOST_WORKSPACE_DIR`, `CONTAINER_WORKSPACE_DIR`, `HARNESSED_<SERVICE>_SOCKET`. Install scripts get a deliberate subset — no `PROJECT_DIR`, since a build cannot know the project path.
+
+### MCP Hub Architecture
+
+Every harness's `.mcp.json` has exactly one entry: `{"hatago": {"type": "http", "url": "http://localhost:3535/mcp"}}`. `hatago.config.json` (mounted into the container at `/home/harnessed/hatago.config.json`) lists all the actual MCP servers. Hatago runs in-container as an inlined process (hatago-consolidation), spawning stdio children and proxying network-native ones. Recipes add MCP servers by adding to `hatago.config.json` — not to any harness config — so the same profile works on every harness.
+
+### Persist (`schema.py`, `persist.py`, `launcher.py`)
+
+Three scopes:
+- `workspace` — keyed by `paths.project_hash(project_path)` (per worktree)
+- `project` — keyed by `paths.project_hash(git_common_dir)` (shared across worktrees of one checkout)
+- `global` — a real host dir; default-deny via `persist.resolve_global_persist()` (hard-deny set + user allowlist file)
+
+Two locations (not applicable to `global`):
+- `host` — `$XDG_DATA_HOME/harnessed/persist/<recipe>/<hash>/<name>/` (bind-mounted rw)
+- `in_repo` — inside the already-mounted project workspace (no extra bind mount needed)
+
+`scope: project` services (`ServiceDef`) use the persist data dir as their data dir AND their socket location, allowing the unix socket to cross container boundaries via the bind mount with no port allocation.
+
+### Supply-Chain Scan (`scan.py`)
+
+Two modes: build-time (in-container, offline DB via `_scan_image`) and nightly re-scan (`harnessed rescan` → `run_image_scan_online`, contacts `osv.dev`). The HIGH gate (CVSS >= 7.0) is computed in pure Python from JSON output — never from the scanner exit code (osv-scanner exits 1 on any finding, so the exit code is useless for severity gating). `_cvss3_base()` parses CVSS v3.1 vector strings via the FIRST.org formula; qualitative labels fall back to a band table.
+
+### Staleness Detection (`staleness.py`)
+
+`compute_stamp()` hashes harnessed version + scheme number + `stack.yaml` bytes + every file under every recipe dir (sorted). Written to `.build-stamp` in the profile dir at assembly time. Checked at launch/host-run: re-resolves recipes (existence check first, then stamp comparison). `_STAMP_SCHEME` is bumped when the hashing logic changes to force rebuilds of all existing profiles.
+
+## Data Flow: `harnessed build gsd-core_repowise claude`
+
+```
+launcher.build("gsd-core_repowise", "claude")
+  launcher._build_stack(rt, "gsd-core_repowise", "claude")
+    _staged_build_context() → /tmp/harnessed-ctx-xxx/
+    assemble(root=None, "gsd-core_repowise", /tmp/.../ctx/, "claude")
+      paths.find_in_catalog("stacks", "gsd-core_repowise")
+        → ~/.config/harnessed/catalog/stacks/ OR catalog/stacks/
+      load_stack_with_recipes(None, "gsd-core_repowise")
+        load_stack(stack_dir)          # recipes=[repowise, gsd-core]
+        load_recipe(repowise_dir)
+        load_recipe(gsd-core_dir)
+      validate_no_raw_npm, validate_pin, … per recipe
+      _merge_servers([repowise, gsd-core])   # collect McpServer list
+      _resolve_service_servers(servers, None) # service: refs → URLs
+      emit.reset_profile(profile_dir)
+      emit.write_mcp_json(profile_dir)       # → .mcp.json (hatago only)
+      emit.write_settings_json(…)
+      emit.write_hatago_config(…)
+      emit.write_derived_dockerfile(…)       # ARG HARNESS=claude + recipe bodies
+      LinkSyncer.fan(.claude/)               # copy skills/commands/rules
+      emit.write_claude_md(…)                # .claude/CLAUDE.md
+      staleness.write_stamp(profile_dir, …)  # .build-stamp
+    podman build Dockerfile.harnessed-base   → harnessed-base:latest
+    podman build Dockerfile.harnessed-claude → harnessed-claude:latest
+    podman build Dockerfile.harnessed-gsd-core_repowise → harnessed-claude-gsd-core_repowise:latest
+    _ensure_stack_volumes(rt, "gsd-core_repowise", "claude", …)
+      # fingerprint check → if changed:
+      podman run (install container) bash install.sh → writes to harnessed-cfg-claude-gsd-core_repowise
+    _scan_image(rt, …, "harnessed-claude-gsd-core_repowise:latest")
+      podman run osv-scanner + pip-audit → gate(json) → HIGH abort or warnings
 ```
 
-### 4. Build (launcher.py — `_build_stack`)
+## Data Flow: `harnessed launch gsd-core_repowise claude /my/project`
 
-After emit, the launcher runs these `podman build` commands in sequence:
-
-1. `_build_base_image` — rebuilds `harnessed-base:latest` from
-   `catalog/base/Dockerfile.harnessed-base`. Layer-cached; no-op when unchanged. This image bakes
-   hatago + runtime tooling (node, mise, uvx, etc.).
-2. `_build_agent_image` — rebuilds `harnessed-<harness>:latest` from the agent's Dockerfile
-   (resolved via `agent.yaml`). Passes `agent.build_args` as `--build-arg`.
-3. `_build_derived_image` — builds `harnessed-<stack>:latest` from the emitted
-   `Dockerfile.harnessed-<stack>`. Its final layer runs `harnessed-scan` (advisory supply-chain
-   scan; never fails the build).
-
-Post-build steps (also in `_build_stack`):
-
-- `_merge_baked_extensions` — extracts `~/.claude/{skills,commands,plugins,agents,hooks,rules}`
-  from the derived image into the profile tree (so image-baked files survive the profile mount).
-- `_merge_baked_settings` — reads `~/.claude/settings.json` from the derived image and re-applies
-  harnessed's required grants via `emit.merge_settings()`.
-- `_surface_scan_report` — copies `~/.harnessed/scan-report.json` from the image and prints a
-  supply-chain summary.
-
-### 5. Launch (launcher.py — `launch` command)
-
-The `launch` (default) command:
-
-1. Checks whether a container named `harnessed-<stack>-<project_hash>` already exists and is
-   running → re-attaches if so.
-2. If not built or stale (image rebuilt since last launch), calls `_build_stack`.
-3. Runs `_run_init_for_stack` for any recipe with an `init:` block whose marker is absent.
-4. Assembles `-v` mount arguments via `_build_mount_args`:
-   - Profile tree: `.mcp.json`, `settings.json`, `.claude/{skills,commands,agents,hooks,rules}` (ro).
-   - Session state dirs: `.claude/projects`, `.claude/file-history`, etc. (rw from host `~`).
-   - Credentials: `~/.claude/.credentials.json` (ro), `~/.claude.json` stub (rw per-instance copy).
-   - Project path mirrored at its host absolute path inside the container (MNT2-02).
-5. Adds credential forwarding: 1Password agent socket, GPG public surface, git config, SSH config.
-6. Adds persist bind-mounts via `_persist_mounts` (from `persist.py` + `paths.py`).
-7. Creates the podman pod + container and executes the harness attach command.
-
-The harness attach command is looked up from `_HARNESS_ATTACH_CMD`:
-
-```python
-_HARNESS_ATTACH_CMD = {
-    "claude":      "claude --mcp-config '{mcp_cfg}' --strict-mcp-config",
-    "omp":         "omp",
-    "opencode":    "opencode",
-    "gemini":      "gemini",
-    "antigravity": "agy",
-    "codex":       "codex",
-}
+```
+launcher.launch("gsd-core_repowise", "claude", "/my/project")
+  check_profile_fresh(None, "gsd-core_repowise", "claude")   # staleness guard
+  _ensure_services(rt, stack, "/my/project")                  # start global/project services
+  _ensure_stack_volumes(rt, "gsd-core_repowise", "claude", "/my/project")  # install phase
+  podman pod create harnessed-claude-gsd-core_repowise-<hash8>
+  podman run --pod … \
+    -v harnessed-cfg-claude-gsd-core_repowise:/home/harnessed/.claude \
+    -v harnessed-tools-claude-gsd-core_repowise:/home/harnessed/.local \
+    -v /my/project:/my/project \
+    -v <persist_dirs>… \
+    harnessed-claude-gsd-core_repowise:latest harnessed-start
+  _wait_hatago(rt, instance, port=3535)
+  _run_container_setups(rt, instance, stack, "/my/project")   # setup.sh (runtime)
+  _apply_firewall(rt, instance, egress_domains)
+  _prompt_setup_notices(…)
+  os.execvp("podman", ["exec", "-it", instance,
+    "claude", "--mcp-config", "/home/harnessed/.mcp.json", "--strict-mcp-config"])
 ```
 
----
+## Extension Seams
 
-## Key abstractions
+### Adding a New Recipe
 
-### paths.py — single source of truth for paths
+1. Create `catalog/recipes/<name>/recipe.yaml` (or `catalog/recipes/<family>/<variety>/recipe.yaml` for a variety).
+2. Optionally add `Dockerfile` (system-layer steps only; no `~/.claude` writes; any `RUN` alongside a migrated `install.sh` requires `install.system: "<reason>"`).
+3. Optionally add `install.sh` (both modes; use `$HARNESSED_BIN_DIR`, `$HARNESSED_RECIPE_DIR`, `$HARNESSED_CONFIG_DIR`, `$HARNESSED_INSTALL_CACHE`).
+4. Add to a stack's `recipes:` list.
+5. Run `harnessed build <stack> <harness>` — all lint checks run automatically.
 
-All path computations live here. No other module computes profile dirs, instance names, or
-container paths independently.
+### Adding a New Harness
 
-Key functions:
+1. Create `catalog/agents/<name>/agent.yaml` (`name:`, `image:`).
+2. Create `catalog/base/Dockerfile.harnessed-<name>`.
+3. Add to `_HARNESS_ATTACH_CMD` in `src/harnessed/launcher.py`.
+4. Add to `HARNESS_CONFIG_DIR` in `src/harnessed/schema.py`.
+5. If the harness uses a config format other than `.claude/CLAUDE.md` for stack identity, add an identity-emission branch in `assemble.assemble()` and a corresponding `emit.*` writer.
 
-```python
-repo_root() -> Path          # honors $HARNESSED_DIR, else derived from __file__
-user_catalog() -> Path       # $XDG_CONFIG_HOME/harnessed/catalog
-catalog_roots() -> list[Path] # [user_catalog, repo/catalog] — user wins
-find_in_catalog(kind, name) -> Path  # searches catalog_roots in order
-profiles_root() -> Path      # $XDG_DATA_HOME/harnessed/profiles/
-profile_dir(stack) -> Path   # profiles_root() / stack
-instance_name(stack, project_path) -> str  # harnessed-<stack>-<sha1[:8]>
-project_hash(project_path) -> str          # sha1[:8] of normalized path
-persist_root() -> Path       # $XDG_DATA_HOME/harnessed/persist/
-persist_workspace_dir(recipe, project_path, name) -> Path  # per-worktree
-persist_project_dir(recipe, project_path, name) -> Path    # keyed by git-common-dir
-hatago_endpoint() -> str     # http://localhost:3535/mcp (honors $HATAGO_PORT)
-CONTAINER_HOME = Path("/home/harnessed")
-```
+### Adding a New Service
 
-### synclinks.py — skill/command fan-out
+1. Create `catalog/services/<name>/service.yaml` (`name:`, `port:`, `scope:`, `data:`).
+2. Create `catalog/services/<name>/Dockerfile`.
+3. Reference via recipe `mcp.servers[].service: <name>` (MCP endpoint exposed through hatago) or stack `services: [<name>]` (attached sidecar with no MCP surface).
 
-`LinkSyncer` collects all `skills/`, `commands/`, and `rules/` dirs declared by recipes and copies
-them into `<profile>/.claude/{skills,commands,rules}/`. Collision detection is fail-fast (two
-recipes shipping the same name raises `CollisionError` before any file is written).
+### Adding a New Stack
 
-### persist.py — global persist guard
-
-Implements the two-layer security gate for `scope: global` persist entries:
-
-1. **Hard-deny** — `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/harnessed`, and bare `$HOME` are
-   always denied, regardless of the allowlist.
-2. **Allowlist** — `~/.config/harnessed/persist-allowlist` (one path per line, user-owned). Absent
-   from this file → `PersistNotAllowlistedError`.
-
-### capability.py / report.py — the oracle
-
-`run_capability_test` launches the stack headless with `--fresh`, then probes the running instance:
-
-- `~/.claude/skills/<name>` — for assembler-visible skills and `expect.skills`
-- `~/.claude/commands/<name>` — for commands
-- `~/.claude/plugins/<name>` — for `expect.plugins`
-- hatago MCP tool list — for `expect.mcp`
-
-`schema.expected_capabilities(stack, recipes)` computes the union of what the assembler can see
-(fanned skills/commands, MCP server names) plus what each recipe declares in its `expect:` block.
-The oracle diffs declared vs live and returns a structured result. `report.emit()` renders it as a
-Rich table or JSON.
-
-### scan.py — supply-chain scanning
-
-Implements BLD-02 and SEC-04:
-
-- `run_source_scan(root, stack, build_dir)` — osv-scanner + pip-audit over recipe dirs and the
-  emitted profile (runs on the host at build time).
-- `run_image_scan(archive)` — osv-scanner over a saved image archive.
-- `run_image_scan_online(archive)` — same, using the live osv.dev DB (nightly re-scan).
-- `run_snyk_container_scan(image_name)` — Snyk container test (token-gated).
-
-All raise `ScanError` on CVSS HIGH+ findings; LOW/MEDIUM emit as warnings, never block.
-
-### persist_gc.py — persist lifecycle
-
-`list_entries()` and `prune_project()` manage the `$XDG_DATA_HOME/harnessed/persist/` tree. Used by
-the `harnessed-tools persist-list` and `persist-prune` commands.
-
----
-
-## Settings.json lifecycle
-
-This is the most complex multi-step state transformation in the codebase:
-
-1. **Assemble time** — `emit.write_settings_json()` writes a minimal "floor":
-   `{permissions: {allow: ["mcp__hatago"]}, hooks: {...recipe-declared-hooks...}}`.
-   This is incomplete because the image does not exist yet.
-
-2. **Post-build** — `launcher._merge_baked_settings()` reads `~/.claude/settings.json` out of the
-   newly-built derived image via `podman cp`, then calls `emit.merge_settings(baked, required)`.
-   The merge rules:
-   - `baked` is authoritative (installer-written, post-image-build).
-   - `required` contributions (the hatago MCP grant + recipe hooks) are unioned in, never
-     overwritten — harnessed's grant is re-added even if `baked` denied it.
-   - All other baked keys pass through verbatim (no generic deep-merge to avoid corrupting
-     array-valued keys like `permissions.deny`).
-
-3. **At launch** — the final merged `settings.json` is mounted read-only into the container at
-   `$CONTAINER_HOME/.claude/settings.json`.
-
----
-
-## Harness abstraction
-
-The profile model is designed to be harness-agnostic: any harness shares the same assembled profile
-and the same hatago MCP hub. On main today, only **claude** and **omp** are launchable (they have a
-`catalog/agents/<name>/agent.yaml`); **opencode, gemini, antigravity, codex** are planned/unmerged
-(base Dockerfiles only, no `agent.yaml` — bd main-9sv). Harnesses differ only in:
-
-- **How they read the profile**: claude is native; omp uses the claude-hooks-bridge; gemini/codex
-  use image-baked config files that point at hatago.
-- **Auth model**: claude uses a read-only credential mount + per-instance `.claude.json` stub; omp
-  bind-mounts the host `~/.omp/agent` directory read-write (shared state, intentional).
-- **Attach command**: looked up from `_HARNESS_ATTACH_CMD` in `launcher.py`.
-
-`HARNESS_CONFIG_DIR` in `schema.py` maps every harness to `.claude` — they all consume the same
-Claude-canonical profile dir. No `harnesses:` field exists in recipe YAML; per-harness behavior
-is encoded inside a recipe's Dockerfile via `${HARNESS}`.
-
----
-
-## Persist system
-
-Recipe persist entries have three axes:
-
-| Axis | Values | Meaning |
-|---|---|---|
-| `scope` | `workspace` / `project` / `global` | Keying: per-worktree path / git-common-dir / real host path |
-| `location` | `host` / `in_repo` | Storage: harnessed-managed dir / already inside project mount |
-| `vcs` | `tracked` / `ignored` | For `in_repo` only: whether harnessed adds `.gitignore` entry |
-
-Scope determines the persist dir key in `$XDG_DATA_HOME/harnessed/persist/`:
-- `workspace` → keyed by `sha1(project_path)[:8]` (per exact launch path)
-- `project` → keyed by `sha1(git_common_dir)[:8]` (same across all worktrees of one checkout)
-- `global` → real host dir passed through the allowlist + hard-deny gate
-
-The `in_repo` location declares that the item lives inside the already-mounted project tree — no
-extra bind-mount, just a VCS intent annotation.
-
----
-
-## Init system
-
-A recipe can declare a one-time init command:
-
+Create `catalog/stacks/<name>/stack.yaml`:
 ```yaml
-init:
-  marker:
-    scope: workspace
-    location: in_repo
-    name: .beads
-    file: embeddeddolt   # optional: check for a file inside the named dir
-  run: bd-resolve-beads-dir >/dev/null && bd init --quiet --non-interactive --role maintainer && bd-setup-agent
+name: <name>
+recipes: [recipe-a, recipe-b]
+services: []
+instructions: |     # optional — becomes .claude/CLAUDE.md / harness-equivalent
+  …
 ```
 
-`_run_init_for_stack` in `launcher.py`:
+Use `extends: <parent>` to inherit another stack's recipes/services/fields. User overlay stacks (in `~/.config/harnessed/catalog/stacks/`) can extend repo stacks.
 
-1. Resolves the marker path on the host using the same path helpers as `_persist_mounts`.
-2. If the marker exists, skips the recipe (idempotent).
-3. Runs a transient `podman run --rm` container with the same project + persist mounts as a normal
-   launch. No secrets, no hatago. Non-zero exit is a hard failure.
+## State Management
 
-Init containers use `_init_mount_args` which, for a worktree-based git layout, also bind-mounts the
-git common dir even when it lives outside the project mount — so `bd init` can wire git hooks and
-the origin remote correctly.
+All persistent state lives on the host filesystem or in podman named volumes:
+
+| Store | Location | Owned by |
+|---|---|---|
+| Assembled profiles | `$XDG_DATA_HOME/harnessed/profiles/<stack>/<harness>/` | assembler (emit-only) |
+| Config volume | podman named volume `harnessed-cfg-<harness>-<stack>` | installer + agent |
+| Tools volume | podman named volume `harnessed-tools-<harness>-<stack>` | installer |
+| Host homes | `$XDG_DATA_HOME/harnessed/home/<stack>/<harness>/` | host-run backend |
+| Persist dirs | `$XDG_DATA_HOME/harnessed/persist/<recipe>/<hash>/<name>/` | recipe tools |
+| Install cache | `$XDG_CACHE_HOME/harnessed/install/<recipe>/<cache_key>/` | install scripts |
+| Service port registry | `$XDG_DATA_HOME/harnessed/svc-ports.json` | launcher |
+| Setup-dismissed flags | `$XDG_STATE_HOME/harnessed/setup-dismissed/<instance>` | launcher |
+| Global persist allowlist | `$XDG_CONFIG_HOME/harnessed/persist-allowlist` | user |
+| Extra tools list | `$XDG_CONFIG_HOME/harnessed/extra-tools.txt` | user |
+
+Agent session state (history, sessions, memories, usage) is symlinked from the stack home back to the harness's real shared store — history is universal across stacks and worktrees.
+
+Credentials: claude authenticates primarily via `CLAUDE_CODE_OAUTH_TOKEN` (mechanism 2 — a token, no file), in which case nothing credential-shaped is mounted. Only when no token is configured does the legacy fallback apply, and that path *does* copy: `_claude_creds_seed_mount` seeds a per-instance copy under `$XDG_STATE_HOME/harnessed/<inst>/` and mounts it rw, re-seeding on expiry. omp bind-mounts `~/.omp/agent` read-write (mechanism 1, at dir granularity).

@@ -1,217 +1,93 @@
-# Technical Concerns & Debt
+# Concerns & Technical Debt
 
-Generated 2026-07-05. Prioritized by severity. Cites file:line where concrete.
+**Analysis Date:** 2026-07-31
 
----
+## High Priority
 
-## HIGH
+### launcher.py is 7008 lines — effectively a monolith
+- **Location:** `src/harnessed/launcher.py`
+- **Impact:** The single largest maintenance risk in the codebase. Container lifecycle, host-native launch, image build, service management, credential forwarding, MCP emit, persist, staleness, daemon-state detection, and CLI dispatch all live in one file. Merges conflict constantly; it is hard to test any slice in isolation; the backend-abstraction epic (harnessed-0tk) cannot land cleanly until the seams are extracted.
+- **Fix approach:** The open epic harnessed-0tk calls for extracting a backend-interface seam (0tk.1). Start there: move container-run helpers into a `_container.py`, service lifecycle into `_service.py`, and host-native launch into `_host.py`. `schema.py` (2253 lines) is a distant second and should be reviewed for splitability once launcher is tamed.
 
-### H-1 — `launcher.py` is a 1,991-line god module with 77 functions
+### compute_recipe_hash ignores catalog/services/ — stale images after service-only edits
+- **Location:** `src/harnessed/assemble.py:50-65`
+- **Impact:** Editing a service's `service.yaml` or Dockerfile does NOT change the stack image hash, so `harnessed build` considers the image current and skips a rebuild. The service sidecar image will be rebuilt (it has its own build path), but derived stack image label mismatches can cause a misleading "stale" warning at the wrong time or miss a needed rebuild of an image that embeds service config.
+- **Fix approach:** Filed as harnessed-p0t (P2). Include `catalog/services/<name>/` files in the hash digest for every service referenced by the stack. Mirror the `recipe.root.rglob("*")` pattern already used for recipe dirs.
 
-`src/harnessed/launcher.py` contains the full launch lifecycle, image build orchestration, mount
-construction for every credential type (SSH, GPG, 1Password, YubiKey), firewall, persistence,
-secrets resolution, service management, CLI command definitions, and the Typer app. It has no unit
-tests of its own (see M-1 below — only integration tests via `tests/test_launcher_install.py` and
-`tests/test_launcher_init.py`). Adding or changing any credential-forwarding path requires
-reasoning across all 77 functions at once.
+### Host-native svc launch passes project_path as mount_path — skips widening
+- **Location:** `src/harnessed/launcher.py:5134`
+- **Impact:** In the host-native launch path, `_ensure_services` is called with `mount_path=project_path` (the raw project directory), not the widened mount path computed by `_resolve_mount_path`. For a bare + linked-worktree layout the widened path is the container of the bare repo, and services with `location: in_repo` rely on the wider mount for git remote operations (`bd dolt push`). With the narrower path the service container cannot see sibling worktrees, causing git operations to fail silently or error. The container launch path at line 5432 passes `mount_path` correctly; host-native does not.
+- **Fix approach:** Filed as harnessed-wnf (P3). Compute the widened mount path before calling `_ensure_services` in the host-native path, matching what the container launch path does.
 
-**Risk:** any refactor, credential path change, or new harness type touches a monolith with no
-isolation seam. Bugs in `_ssh_agent_args`, `_gnupg_mounts`, `_credential_forward_args` are hard to
-unit-test because they depend on host filesystem state.
+### Service secret deletion locks out a healthy sidecar (no rotation path)
+- **Location:** `src/harnessed/launcher.py` (service credential handling), `catalog/services/`
+- **Impact:** Filed as harnessed-1vx (P3 bug). Deleting a service secret while the sidecar is running leaves clients unable to authenticate against a server that is still healthy. There is no graceful rotation path — the only recovery is manual sidecar restart.
+- **Fix approach:** Either prohibit secret deletion while the service is running (with a clear error), or add a `harnessed svc restart` command that re-seeds credentials atomically.
 
-**Direction:** Split into focused sub-modules (e.g. `mounts.py`, `images.py`, `services.py`) with
-thin public interfaces. The existing `scan.py`, `persist.py`, `paths.py` pattern already shows the
-right shape — `launcher.py` hasn't been split yet.
-
----
-
-### H-2 — macOS 1Password socket relay is PENDING VERIFICATION (unverified on real hardware)
-
-`src/harnessed/launcher.py` `_macos_op_socket_mount_source` is explicitly marked
-`PENDING VERIFICATION (macOS-gated — I could not test this from Linux)`. The function attempts to
-reverse-forward the 1Password agent socket into the podman machine VM. If the reverse-forward fails,
-the caller falls back gracefully with a user-facing warning, but the fallback path (raw host socket)
-is likely also broken on macOS (host unix sockets don't traverse the VM boundary). The
-user-facing warning emitted when the reverse-forward fails confirms users will see a yellow
-warning and the flow is untested.
-
-Additionally, the `not wired yet` Docker-Desktop-relay comment in `_macos_op_socket_mount_source`
-explicitly notes Docker Desktop is not wired:
-```python
-return None  # Docker Desktop uses a different relay; not wired yet (see the todo).
-```
-
-**Risk:** Any macOS user with 1Password SSH agent forwarding silently gets a non-functional SSH
-agent mount. Commit signing and `git push` over SSH will fail without feedback beyond the warning.
-
-**Direction:** Verify on macOS hardware (tracked in bd (macOS SSH-agent forwarding = bd main-5ki)),
-or add a hard `[yellow]warning[/yellow]` that macOS SSH agent forwarding is not yet supported
-instead of a partial attempt that fails silently.
+### gsd-core permission rules are non-durable across launches
+- **Location:** Filed as harnessed-8ej (P2 epic)
+- **Impact:** Permission rules are ineffective and do not survive container restarts. This is a security-surface gap — permissions that appear to be in force may not be.
+- **Fix approach:** Track harnessed-8ej; the fix requires durability in the per-pod permission layer.
 
 ---
 
-### H-3 — In-container GPG signing is incomplete (scoped follow-up not tracked)
+## Medium Priority
 
-The `_gnupg_mounts` docstring in `src/harnessed/launcher.py` states that full openpgp GPG signing in-container (for
-non-YubiKey keys, even via agent) is a "scoped follow-up." The current `_gnupg_mounts` correctly
-avoids mounting `private-keys-v1.d/` (prevents secret exfil), but the consequence is that software
-GPG keys cannot sign commits in-container. The follow-up is tracked in bd (macOS SSH-agent
-forwarding = bd main-5ki).
+### _is_daemon_state short-circuits on directory name "daemon" before content check
+- **Location:** `src/harnessed/launcher.py:4055-4057`
+- **Impact:** The function's docstring explicitly says identification is "by CONTENT, not by name" and that "a recipe is free to ship a directory with any name." Yet line 4055 returns `True` immediately if `entry.name == "daemon"`. A recipe that ships a directory called `daemon/` for its own purposes would be misidentified as Claude Code daemon state and silently preserved across rebuilds, stranding the recipe content.
+- **Fix approach:** Filed as harnessed-1d3 (P3). Remove the name-shortcut; rely solely on the `_DAEMON_STATE_MARKERS` content check, which is unambiguous.
 
-**Risk:** Users expecting GPG commit signing via software keys (not YubiKey) will get a silent
-failure (git commit succeeds, gpg signing fails or falls back unsigned depending on git config).
+### Bare `except Exception:` with silent return in launcher.py
+- **Location:** `src/harnessed/launcher.py:2550`, `src/harnessed/launcher.py:2569`
+- **Impact:** Both clauses return `False` without logging. Line 2550 is in `_is_user_catalog_stack` (a path-resolution guard); line 2569 is in `has_token` (a credential-presence check). A programming error (wrong type, AttributeError, PermissionError) would silently suppress the check, causing wrong behavior downstream — either treating a non-user-catalog stack as one, or treating a missing token as present. The BLE001-suppressed catch at line 1070 is intentional and annotated; these two are not.
+- **Fix approach:** Narrow each to the specific exceptions that represent expected-failure conditions (`OSError`, `ValueError`). Add at minimum a debug-level log before returning `False`.
 
----
+### Most subprocess.run calls in launcher.py lack timeout — hangs possible
+- **Location:** `src/harnessed/launcher.py:161`, `168`, `177`, `263`, `389`, `584`, `884`, `953`, `1091`, `1345`, `1351`, `1388`, `1505`, `1555`, `1592`, `1596`, `1627`, `1642`, `1661`, `1787`, `1799`, `2332`, `2366` (and more — 62 total calls, majority without timeout)
+- **Impact:** `subprocess.run` without `timeout=` hangs indefinitely if podman becomes unresponsive (e.g., during a network partition while pulling, or a runc deadlock). The process is killed only by the user or the OS. `scan.py:160` and `capability.py` correctly set `timeout=` per call; launcher.py is inconsistent.
+- **Fix approach:** Add an optional `timeout` kwarg to the `_podman` helper at line 448 and propagate it. Audit each call: podman write operations (rm, create, build) should have a timeout on the order of minutes; inspect/status calls should be seconds.
 
-## MEDIUM
+### beads-server restart wedges live sessions (open P1 bug)
+- **Location:** Filed as harnessed-kf9 (P1 bug)
+- **Impact:** In published-port mode, restarting the beads-server sidecar pins live agent sessions to the old unix socket reference, causing them to lose access to the beads service without any error surfaced to the user.
+- **Fix approach:** Track harnessed-kf9; root cause and fix are still under investigation.
 
-### M-1 — Missing unit tests for four source modules
-
-The following `src/harnessed/` modules have no corresponding `tests/test_<module>.py`:
-
-| Module | Size | Notes |
-|--------|------|-------|
-| `assemble.py` | 134 lines | Tested indirectly via integration; no direct unit tests |
-| `capability.py` | 593 lines | Tested by `tests/test_recipes_integration.py` only (integration) |
-| `cli.py` | (argparse CLI) | Scan CLI surface entirely untested |
-| `report.py` | 71 lines | No test file |
-
-`capability.py` is the most significant gap — it drives live capability introspection and contains
-non-trivial parsing logic (`_sse_to_objects`, `_names_from_llm_json`, `_collect_server_names`).
-These are pure functions that could be unit-tested without podman.
+### env-file token detection can silently remount credential file
+- **Location:** Filed as harnessed-9hp.3 (P2 bug)
+- **Impact:** The guard that detects token presence in an env-file may silently remount the credential file even when it should not. A missed guard means credentials are forwarded in contexts where they should not be, widening the blast radius of a compromised container.
+- **Fix approach:** Track harnessed-9hp.3; requires tightening the detection logic.
 
 ---
 
-### M-2 — Scan subsystem is an open decision (D2) with real dead-surface risk
+## Low Priority / Improvement Opportunities
 
-`src/harnessed/scan.py` (417 lines) exposes `run_image_scan_online`, `run_image_scan`,
-`run_snyk_container_scan`, and `run_source_scan`. These are called from `src/harnessed/cli.py`
-(the `harnessed-tools` binary) but NOT from `src/harnessed/launcher.py` (the main `harnessed` CLI
-entry point). The ROADMAP.md documents open decision D2: "keep `run_image_scan_online` only, or
-remove the gating scanner + `harnessed-tools` + `test_scan.py` entirely?"
+### schema.py is the second-largest module at 2253 lines
+- **Location:** `src/harnessed/schema.py`
+- **Note:** Validation, defaults, coercion, and model definitions are all co-located. Not an immediate risk (it has test coverage via `tests/test_schema.py` and `tests/test_schema_thread_safety.py`), but splitting validation logic from model definitions would improve readability and isolated testing.
 
-As of 2026-07-05, `scan.py` is live code that ships with the package, but the primary user-facing
-workflow (`harnessed launch/build`) calls scan only indirectly via the derived image's baked scan
-layer. The `harnessed-tools scan*` subcommands are the only direct consumers.
+### SSE deprecation warns but does not reject
+- **Location:** `src/harnessed/schema.py:1031`
+- **Note:** The schema emits a user-facing warning that SSE transport is deprecated, but does not fail validation. A recipe silently using `transport: sse` will warn but still assemble. As SSE is deprecated per the architecture constraint ("Streamable-HTTP MCP only"), validation should eventually reject it with a migration hint.
 
-**Risk:** the scan subsystem is maintained but the decision about its long-term role is deferred.
-Any refactor that touches `_TIMEOUT`, severity thresholds, or the osv-scanner JSON schema must also
-update `tests/test_scan.py`.
+### Network-bound hostspike test balloons suite runtime
+- **Location:** Filed as harnessed-5jo (P3)
+- **Note:** The network-bound test stretches suite runtime from ~66 s to ~626 s. It should be marked with a pytest marker (`@pytest.mark.slow` or `@pytest.mark.network`) and excluded from the default `pytest -q` invocation, with CI running it on a separate job.
 
-**Action:** resolve D2, track it as a `bd` issue (`main-fut` reference in roadmap).
-
----
-
-### M-3 — No linter or static type checker configured
-
-`pyproject.toml` has no `[tool.ruff]`, `[tool.mypy]`, or any formatter configuration. The project
-uses type hints throughout (`src/harnessed/schema.py`, `launcher.py`, etc.), but nothing enforces
-them. There is one `# noqa: E731` suppression on the `norm = lambda` in `src/harnessed/launcher.py`
-(lambda assignment) and one in test imports, implying ruff/flake8 was run manually at some point but not
-wired into CI.
-
-**Risk:** type regressions and style inconsistencies accumulate silently between contributors.
+### noqa suppressions are minimal and justified
+- **Location:** `src/harnessed/update.py:283`, `src/harnessed/launcher.py:272`, `:1070`, `:2663`
+- **Note:** Four `noqa` annotations exist: `S310` (fixed-host urlopen), `BLE001` (annotated broad catch), `E731`/`E306` (cosmetic style). None suppress real risk; no action needed.
 
 ---
 
-### M-4 — `pip-audit==2.10.1` pinned as an exact runtime dependency
+## TODOs and FIXMEs Found
 
-`pyproject.toml` pins `pip-audit==2.10.1` as a hard runtime dependency (not a dev-only tool). Exact
-version pins on security scanners can mask available CVE database updates — the scanner ships its
-own advisory DB snapshot. If a critical vulnerability is added post-2.10.1, installed users won't
-get it until the pin is bumped explicitly.
-
-**Risk:** `harnessed-tools scan` may report clean against a stale advisory database.
+None found in `src/harnessed/`. All tracked debt lives in beads (43 open issues as of analysis date).
 
 ---
 
-### M-6 — `_macos_op_socket_mount_source` backgrounded SSH process leaks on repeated calls
+## Missing or Weak Areas
 
-`src/harnessed/launcher.py:858-863` runs `podman machine ssh -f -N -T -R ...` in the background
-(`-f` flag). Each `harnessed launch` invocation on macOS will attempt this, spawning a new
-backgrounded ssh process. While `StreamLocalBindUnlink=yes` clears the stale socket on retry, the
-old ssh process is orphaned (not killed). On repeated launches in the same session, processes
-accumulate.
-
-**Risk:** Low on a typical dev workstation but worth addressing before the macOS path is verified.
-
----
-
-## LOW
-
-### L-1 — Silent `pass` in exception handlers — four sites
-
-These are intentional cleanup paths, but each silently swallows errors that could indicate a real
-problem:
-
-- `src/harnessed/launcher.py:450` — cleanup of a temp env file on write failure: swallows `OSError`
-  from `os.unlink(tmp)`. The outer `raise` still fires, so the write failure propagates correctly —
-  only the cleanup failure is silenced. Acceptable, but the outer `except Exception:` is broader
-  than needed (could be `OSError | PermissionError`).
-- `src/harnessed/launcher.py:830` — `gpgconf --list-dirs` failure falls back to a platform-default
-  path. Reasonable defensive coding.
-- `src/harnessed/launcher.py:1497` — `secrets_env_file.unlink()` failure in finally block. The
-  outer finally is the right place; the silence here means a leaked temp file on cleanup failure
-  would not be reported.
-- `src/harnessed/capability.py:265` — teardown of a container on `_exec` failure: swallows
-  `SubprocessError | OSError`. This runs podman rm; if it fails, the container leaks but the
-  capability test result still propagates.
-
-None of these are bugs today, but they will be invisible in observability tooling.
-
----
-
-### L-2 — `floating-recipe` test fixture Dockerfile contains a real `--branch main` clause
-
-`catalog/recipes/floating-recipe/Dockerfile:6` intentionally contains:
-```
-RUN git clone --branch main https://example.com/fake-repo.git /opt/fake
-```
-This is documented as a test fixture for `validate_pin()`. It does not trigger a real build (the
-URL is unreachable and the assembler rejects it before any build). However, a reader unfamiliar
-with the fixture purpose may be confused. The file has a header comment explaining it, but the
-comment is not in the Dockerfile's standard location (it's after a blank line, not at line 1).
-
----
-
-### L-3 — `typer>=0.12,<1.0` version range spans a pre-1.0 API surface
-
-`pyproject.toml` allows any typer 0.x from 0.12 onward. Typer's pre-1.0 API has had breaking
-changes between minor versions (e.g. `typer.Typer` constructor parameters, `app.command` decorator
-behavior). No upper minor bound is set, so a `0.13` or `0.14` release could break CLI entry points.
-
----
-
-### L-4 — Secrets temp file on disk between resolve and container start
-
-`src/harnessed/launcher.py:407-452` — `_resolve_launch_secrets()` writes a mode-0600 temp file
-(`tempfile.mkstemp`) containing resolved secret values. The file is unlinked in a `finally` block
-at `launcher.py:1494-1498`. On Linux, any root or same-uid process can read `/proc/<pid>/fd/<n>`
-between write and unlink. The window is small (seconds), but for secrets like API keys passed to
-containers, this is a potential local information leak on multi-tenant machines. The code is
-otherwise correct (mode-0600, finally-unlinked, prefix-named to be identifiable).
-
-This matches the documented threat model (T-05-06) and is noted in the code. Flag here for
-completeness since the risk is non-zero on shared hosts.
-
----
-
-### L-5 — `ruamel.yaml>=0.18,<0.19` major version locked to a pre-1.0 release
-
-`pyproject.toml` locks `ruamel.yaml` to `>=0.18,<0.19`. This is a stable, widely-used library but
-is still pre-1.0. If `0.19` introduces breaking changes to the `YAML(typ="safe")` API (used in
-`schema.py:27`), upgrading requires re-pinning and retesting the entire schema parser. Low urgency
-but worth noting as the library nears 1.0.
-
----
-
-## Reference: Open Decisions (from ROADMAP.md)
-
-These are documented open decisions, not newly discovered concerns:
-
-- **D2** — scan subsystem future: keep `run_image_scan_online` or remove `harnessed-tools scan*`
-  entirely. Tracked as `bd main-fut`.
-- **D-compose** — multi-container `compose:` service support (`catalog/stacks/` pattern) is
-  explicitly bottom priority (`bd main-9cf`).
-- **macOS agent forwarding** — tracked in bd (macOS SSH-agent forwarding = bd main-5ki) for H-2
-  and H-3 above.
+- **No backend abstraction layer:** All container operations go through direct `subprocess.run([rt, ...])` calls scattered across launcher.py. The backend-abstraction epic (harnessed-0tk) is the right fix, but until it lands there is no seam to swap podman for another runtime in tests, making integration tests depend on a real container runtime.
+- **No integration tests for project-scoped service lifecycle:** `tests/test_launcher_scan.py` and `tests/test_launcher_build.py` cover image build paths, but the project-scoped service lifecycle (keyed by git-common-dir, bind-mount data dir) has no dedicated test file. The harnessed-wnf and harnessed-1vx bugs live in exactly this untested area. A test that validates mount widening in the host-native path would have caught harnessed-wnf before it was filed.
+- **Bare worktree / credential gutting incident (harnessed-0cw) has no root-cause prevention:** The 2026-07-21 incident (rmtree over live daemon state, credential file zeroed) was mitigated by `_clear_host_home_except_runtime`. The root cause of _why_ the credential file was overwritten remains open (harnessed-0cw, P2). Until that is understood, the fix is an incomplete guard.
