@@ -743,6 +743,27 @@ skip this step even in a sandboxed or non-interactive environment. If the build 
 external (a 404 on a pinned download, a wrong extraction path, an unexpected package layout),
 that's the real bug to fix — not something the fast test suite would ever have told you about.
 
+## The `default` recipe (the baseline every install inherits)
+
+[`catalog/recipes/default`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/default/recipe.yaml)
+is the one recipe the shipped `default` stack composes, and `default` is what `--extends` resolves
+to for every dynamic (`--recipe`) launch. It is therefore inherited by essentially every session, and
+that governs what may go in it:
+
+- **No MCP servers** — each costs a hatago child or a proxied endpoint, on every launch.
+- **No Dockerfile** — it would force a derived-image build for stacks that need none.
+- **No `persist:`, no `egress:`.**
+
+Today it carries one thing: the `harnessed-catalog` skill, which teaches an agent to author the
+recipes, stacks and services this guide describes. A capability only some projects want gets its own
+recipe and is opted into by name.
+
+**harnessed seeds a copy into your overlay on first run**, at
+`~/.config/harnessed/catalog/recipes/default`, so the baseline in effect is one you can edit. Since
+the overlay wins on a name clash, that copy then shadows the shipped recipe permanently — later
+harnessed releases cannot improve it for you. Delete the directory to fall back to the shipped
+recipe; it is re-seeded on the next run. The seed never overwrites an existing `recipes/default`.
+
 ## Adding a recipe to a stack
 
 Author `catalog/recipes/<name>/recipe.yaml`, then reference it from a stack's `recipes:` list. See the

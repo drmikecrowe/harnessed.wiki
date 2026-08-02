@@ -129,6 +129,46 @@ Authoring the sidecar itself is covered in the [service-authoring guide](https:/
 > gsd-core_repowise claude` and `harnessed gsd-core_repowise omp` both build from the same
 > manifest, proving that one canonical profile runs on either harness.
 
+## The `default` stack (what every dynamic stack inherits)
+
+`--extends` defaults to the stack named `default` on both run verbs, and a `--recipe` set mints a
+manifest that says `extends: default`. So the shipped
+[`catalog/stacks/default`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/stacks/default/stack.yaml)
+is the baseline behind every launch you did not write a manifest for:
+
+```yaml
+name: default
+recipes: [default]
+services: []
+```
+
+One recipe, no services, and deliberately **no policy fields** — a shipped baseline that set
+`permissions:` or turned on credential forwarding would apply that policy to every install without
+being asked for. The recipe it composes,
+[`catalog/recipes/default`](https://github.com/drmikecrowe/harnessed/blob/main/catalog/recipes/default/recipe.yaml),
+carries the `harnessed-catalog` authoring skill and is kept small for the same reason: everyone pays
+for what the baseline holds.
+
+**To use your own baseline, author a `default` stack in your overlay.** The user catalog is searched
+first and wins on a name clash, so `~/.config/harnessed/catalog/stacks/default/stack.yaml` replaces
+the shipped one wholesale — for every dynamic stack, in every project:
+
+```yaml
+# ~/.config/harnessed/catalog/stacks/default/stack.yaml
+name: default
+permissions: auto
+recipes: [default, ccstatusline, my-house-recipe]
+forward_git_credentials: true
+```
+
+harnessed also **seeds a copy of the default recipe** into
+`~/.config/harnessed/catalog/recipes/default` on first run, so the recipe in effect is one you can
+edit. The overlay wins there too — which means changes to the shipped recipe in later harnessed
+releases stop reaching you once you have been seeded. Delete your copy to go back to the shipped
+one; it is re-seeded on the next run.
+
+`--no-extends` opts out of the baseline entirely: the recipe list stands alone.
+
 ## Scaffolding a new stack
 
 `harnessed new` writes a manifest for you, refusing to overwrite an existing stack:
