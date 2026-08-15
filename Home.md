@@ -27,7 +27,6 @@ pinned commit and no pointer-bump PR. Refresh it with `git -C docs pull`.
 - [Recipe catalog](https://github.com/drmikecrowe/harnessed/wiki/recipe-catalog)
 - [System prompt & rules (proposed)](https://github.com/drmikecrowe/harnessed/wiki/system-prompt)
 - [Secrets (varlock + 1Password)](https://github.com/drmikecrowe/harnessed/wiki/secrets)
-- [Beads (issue tracking)](https://github.com/drmikecrowe/harnessed/wiki/beads)
 - [AWS SSO credentials in containers](https://github.com/drmikecrowe/harnessed/wiki/aws-sso)
 - [Pulumi (host login forwarding)](https://github.com/drmikecrowe/harnessed/wiki/pulumi)
 - [Egress firewall & exposing services](https://github.com/drmikecrowe/harnessed/wiki/egress)
@@ -51,10 +50,7 @@ reference. Regenerate periodically rather than hand-editing.
 
 ## Planning & roadmap
 
-- Open work: `bd ready` / `bd list --status=open` (this project's issue tracker, not a wiki doc).
-- `done/` — closed-out planning docs kept for an audit trail. The wiki has no directory listing;
-  each is its own page (e.g.
-  [2026-06-29-startup-hooks](https://github.com/drmikecrowe/harnessed/wiki/2026-06-29-startup-hooks)).
+- Open work: [GitHub Issues](https://github.com/drmikecrowe/harnessed/issues) — never a markdown TODO.
 
 ## Research & prompts
 
@@ -62,8 +58,6 @@ reference. Regenerate periodically rather than hand-editing.
   requirements per harness, etc.), browsable on the wiki
 - [prompts/](https://github.com/drmikecrowe/harnessed/wiki) — reusable prompt templates (e.g.
   recipe-authoring-prompt.md), browsable on the wiki
-- [recipe-build-findings](https://github.com/drmikecrowe/harnessed/wiki/recipe-build-findings) —
-  accumulated findings from building/debugging recipes
 
 ## Editing this wiki
 
@@ -72,7 +66,7 @@ This wiki *is* the source. Edit it via the wiki UI, or by cloning
 already is) and pushing. There is no submodule pointer to bump — a main-repo checkout picks changes
 up with `git -C docs pull`.
 
-The wiki publishes pages under a **flat** namespace: `guides/beads.md` on disk is served at
-`/wiki/beads`, so a relative link like `guides/beads.md` breaks once rendered here. Run
+The wiki publishes pages under a **flat** namespace: `guides/secrets.md` on disk is served at
+`/wiki/secrets`, so a relative link like `guides/secrets.md` breaks once rendered here. Run
 `mise run docs` in the main repo to rewrite links to their absolute form and to check this page's
 guide list against the files on disk.

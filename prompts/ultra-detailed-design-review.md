@@ -117,11 +117,9 @@ accurate now either. Cross-reference it against:
 
 - Phase 1's `bd` issues (branch inventory)
 - Phase 2's codebase map (what's actually implemented, not just documented)
-- The full open `bd` issue graph (`bd list --status=open`) — `docs/todos/` (the old dated
-  spec/planning-doc dumping ground) was retired 2026-07-05: every doc there got a disposition (done
-  / superseded / still-open) filed as a `bd` issue, fully-resolved docs moved to `done/`, and
-  reference-only docs moved to `research/`. A future run of this phase should NOT recreate
-  `docs/todos/` — any new open item goes straight to `bd`, never a new dated markdown file.
+- The full open issue list (GitHub Issues). Do **not** create a `docs/todos/` directory or any
+  dated planning-doc dumping ground — an open item goes straight to a GitHub Issue, never a new
+  dated markdown file. Reference-only material belongs in `research/`.
 - `docs/research/*.md` — first-hand technical research (home-folder layouts per harness,
   rules-directory support, plus `recipe-stress-test.md` and `cross-harness-identity-and-rules.md`
   since the 2026-07-05 migration) that the roadmap's technical claims need to stay consistent with.

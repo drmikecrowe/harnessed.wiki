@@ -1,103 +1,127 @@
 # External Integrations
 
-**Analysis Date:** 2026-07-31
+**Analysis Date:** 2026-08-15
 
-## Container Runtime — Podman
+## Container Runtime
 
-- **What:** All container build and launch operations.
-- **How connected:** `subprocess` calls in `src/harnessed/launcher.py`. The runtime binary is resolved via `shutil.which("podman")` (with `CONTAINER_RUNTIME` env override). No daemon socket; rootless podman only.
-- **Key operations:** `podman build` (base + derived images), `podman pod create/start/kill`, `podman run` (install scripts in volume-write containers), `podman exec` (setup scripts post-start), `podman volume create/inspect/rm`.
-- **Build secrets:** Corporate proxy CA injected via `--secret id=corp_proxy_ca,src=<cert>` (never baked into image layers). Resolved by `_corp_proxy_ca_secret_args()` in `launcher.py`.
-- **Egress firewall:** `catalog/base/egress-firewall.sh` runs inside the container after setup scripts complete; applies `iptables` rules to close outbound network.
+- **podman** — host-native pod/container management; no daemon socket, no Docker-in-Docker. The CLI
+  (`src/harnessed/launcher.py`) shells out to `podman` directly for `build`, `pod create`, `run`,
+  `volume` operations. `HARNESSED_PODMAN=1` gates integration tests that require a real podman
+  installation.
 
-## MCP Hub — hatago
+## MCP Hub (hatago)
 
-- **Package:** `@drmikecrowe/hatago-mcp-hub@0.1.2` (maintained fork of upstream `@himorishige/hatago-mcp-hub`, which stopped at 0.0.16).
-- **Where installed:** Baked into `catalog/base/Dockerfile.harnessed-base` via `pnpm add -g "@drmikecrowe/hatago-mcp-hub@0.1.2"`. All harness images inherit it — there is no separate hatago image.
-- **Role:** In-container MCP bus (hatago-consolidation). Runs as a process inside the agent container (started by `harnessed-start`). Aggregates all recipe MCP servers (stdio children baked into the image) behind a **single Streamable-HTTP endpoint** — the harness's `.mcp.json` points only at this one URL.
-- **Endpoint:** `paths.hatago_endpoint()` (default port from `paths.hatago_port()`, overridden by `HATAGO_PORT`). Probed by `capability.py` at `HATAGO_ENDPOINT` for the capability test.
-- **Config:** Assembled per-stack as `hatago.config.json` in the profile dir by `emit.write_hatago_config()`, called from `src/harnessed/assemble.py`.
-- **Transport constraint:** Streamable-HTTP only. SSE is deprecated and rejected.
+- **hatago** — in-process MCP hub baked into the agent container. hatago
+  runs as a child process *inside* the harness container; the harness's `.mcp.json` carries a single
+  entry pointing at hatago's Streamable-HTTP endpoint. Recipe MCP servers (stdio or HTTP sidecars)
+  register with hatago; the harness never talks to them directly.
+- **Transport: Streamable-HTTP only** — SSE is deprecated. All recipe MCP servers must expose a
+  Streamable-HTTP surface (or be a stdio child spawned by hatago). This constraint is enforced in
+  `CLAUDE.md` and documented in `ARCHITECTURE.md`.
+- **Harness config paths** (`src/harnessed/schema.py` `HARNESS_CONFIG_DIR`):
+  - `claude` → `.claude` (native `.mcp.json` + skills/commands/agents)
+  - `omp` → `.claude` (claude-hooks-bridge)
+  - `opencode` → `.claude` (reads `skills/**/SKILL.md` + `CLAUDE.md` natively; MCP via image-baked `~/.config/opencode`)
+  - `antigravity` → `.claude` (MCP via image-baked `~/.gemini/config/mcp_config.json`)
+  - `codex` → `.claude` (MCP via image-baked `~/.codex/config.toml`; reads `AGENTS.md`)
 
-## Secret Resolution — varlock
+## AI Agents (Harnesses)
 
-- **What:** Resolves `op://` 1Password references in `.env.schema` files into plain env vars, injected into the container via `--env-file` (never written to the repo or a profile).
-- **Client code:** `_varlock_resolve()` and `_varlock_resolve_env_file()` in `src/harnessed/launcher.py`. Also used host-side by `_resolve_host_launch_secrets()`.
-- **DSL:** varlock's `.env.schema` format with `@plugin(@varlock/1password-plugin@1.2.0)` and `@initOp(allowAppAuth=true)`. See `.env.schema.example` at the repo root.
-- **Layering:** `_resolve_launch_secrets()` stacks (1) `~/.config/harnessed/.env.schema` (global) then (2) `<project>/.env.schema` or `<project>/.env` (project). Podman's `--env-file` is last-wins, so project values override global.
-- **Fallback:** If varlock is not on PATH, harnessed reads `~/.config/harnessed/.env` literally (no resolution).
-- **Security:** Resolved env-files are written to temp paths (mode 0600) and unlinked immediately after `podman run` / `os.execvp`. They are never committed, never baked, and never written to a profile.
+Defined in `catalog/agents/<name>/agent.yaml`. All build FROM `harnessed-base`.
 
-## Credentials Store — 1Password
+| Agent | Image | Notable |
+|-------|-------|---------|
+| `claude` | `harnessed-claude` | Claude Code CLI `2.1.223` (pinned; `hold:` — version unqueryable from upstream) |
+| `omp` | `harnessed-omp` | Claude via `claude-hooks-bridge`; `catalog/base/Dockerfile.harnessed-omp` |
+| `opencode` | `harnessed-opencode` | `catalog/base/Dockerfile.harnessed-opencode` |
+| `antigravity` | `harnessed-antigravity` | Google Gemini harness; `catalog/base/Dockerfile.harnessed-antigravity` |
+| `codex` | `harnessed-codex` | OpenAI Codex; `catalog/base/Dockerfile.harnessed-codex` |
 
-- **CLI:** `op` (1Password CLI). Best-effort install in `catalog/base/Dockerfile.harnessed-base` from `downloads.1password.com`. A failed download warns and continues — the only capability lost is 1Password-based SSH commit signing (`op-ssh-sign`).
-- **SSH agent socket:** `launcher._op_agent_socket()` returns `~/.1password/agent.sock` (Linux) or the macOS Group Containers path. Forwarded into the container via `--volume <sock>:<ctr_sock>:ro` when the socket exists. Controlled by `_ssh_agent_args()`.
-- **Shim:** `catalog/base/op` is a shim placed at `/usr/local/bin/op` (ahead of `/usr/bin/op` on PATH). Removed from the image if the real `op` did not install.
-- **Secret references in varlock DSL:** `op://Private/SNYK_API_TOKEN/credential`, etc. See `.env.schema.example`.
+## Services (Shared Sidecars)
 
-## Pin Update — External Registries
+Defined in `catalog/services/<name>/service.yaml`. All `scope: global` (default) — one shared
+container per host, outliving any agent instance.
 
-`src/harnessed/update.py` implements `harnessed update`, which queries live registries to detect stale pins in the catalog. Three registry backends, each called via `urllib.request.urlopen` (no third-party HTTP client):
+### agentmemory (`catalog/services/agentmemory/`)
+- **Purpose:** persistent shared memory store for all agents and instances
+- **Image:** `harnessed-agentmemory:latest`
+- **Port:** `3111` (REST; reached at `host.containers.internal:3111`)
+- **Storage:** named volume `agentmemory-data` (SQLite via embedded iii-engine)
+- **MCP surface:** none on the service itself — the `agentmemory` recipe ships a stdio MCP shim that
+  proxies the REST API over `AGENTMEMORY_URL`
+- **Healthcheck:** `curl -sf http://localhost:3111/agentmemory/livez`
 
-| Backend prefix | Registry URL queried | What is resolved |
-|---|---|---|
-| `npm:` | `https://registry.npmjs.org/{name}` | npm package release list and dates |
-| `pipx:` | `https://pypi.org/pypi/{name}/json` | PyPI package release list and dates |
-| `github:` / aqua | `https://api.github.com/repos/{repo}/releases?per_page=100` | GitHub release list and dates |
+### ping (`catalog/services/ping/`)
+- **Purpose:** lightweight network-native MCP tracer (proof-of-concept shared service)
+- **Image:** `harnessed-ping:latest`
+- **Port:** `8080` (Streamable-HTTP MCP; `host.containers.internal:8080`)
+- **Storage:** named volume `ping-data`
+- **Healthcheck:** `curl -sf http://localhost:8080/health`
 
-- **mise registry:** `mise registry` is shelled out to resolve bare tool names (e.g. `pulumi`) to their aqua/ubi/github backing repo, then the GitHub API handles versioning. Used in `.github/workflows/pin-check.yml` which installs mise via `jdx/mise-action@v2`.
-- **Minimum release age:** Default 7 days (`DEFAULT_MINIMUM_RELEASE_AGE_MINUTES = 10080`). A release younger than this window is not offered — the newest version that IS old enough is offered instead (modelled on pnpm's `minimumReleaseAge`).
-- **Held pins:** `install.hold` in `recipe.yaml` or `hold:` on a `tools:` entry marks a pin manual-only. Held pins are listed in the report but never enter the bump set and never fail `--check`.
+### gbrain (`catalog/services/gbrain/`)
+- **Purpose:** shared long-lived knowledge brain; multiple agent types read/write the same memory
+- **Image:** `harnessed-gbrain:latest`
+- **Port:** `3112`
+- **External dependency:** operator-supplied Postgres+pgvector (`DATABASE_URL` → Supabase / Neon /
+  self-hosted). The service does not manage the database; v2 (deferred, GAP 7) will add a managed
+  Postgres sidecar via a compose file.
+- **Storage:** named volume for brain repo (markdown) + `~/.gbrain/` config; retrieval index in the
+  external Postgres DB.
 
-## Supply-Chain Scanners
+## External Package Registries
 
-Four scanners are baked into `harnessed-base` and invoked by `catalog/base/harnessed-scan` as the final layer of every assembled stack image (`emit.write_derived_dockerfile`). They run in two tiers:
+- **npm registry** — all npm-based tool installs in images go through pnpm (supply-chain policy
+  BLD-01/BLD-03). Examples: `gsd-core@1.9.1` (`catalog/recipes/gsd-core/`),
+  `markdownlint-cli2@0.23.2` (`catalog/base/extra-tools.default.txt`), `pyright@1.1.411` (`mise.toml`)
+- **PyPI** — host Python deps via uv; container Python deps via uv inside images
+- **GitHub releases** — binary tools in `catalog/recipes/*/mise.lock` (e.g. `codebase-memory-mcp`
+  static binary); mise fetches and verifies sha256 checksums from release assets
 
-**Credential-free (every build):**
-- **osv-scanner** — checks installed packages against the OSV vulnerability database. Installed via `mise use -g osv-scanner`.
-- **pip-audit** — audits Python packages via `pip-audit`. Installed via `uv tool install pip-audit` (pinned to `pip-audit==2.10.1` in `pyproject.toml`).
+## Credential / Secret Stores
 
-**Token-gated (only in `harnessed rescan`, never during `harnessed build`):**
-- **snyk** — deep supply-chain scan. Token: `SNYK_TOKEN` (from 1Password via varlock, key `op://Private/SNYK_API_TOKEN/credential`). Installed via `pnpm add -g snyk`.
-- **socket** `@1.1.143` — socket.dev supply-chain scan. Token: `SOCKET_SECURITY_API_KEY`. Installed via `pnpm add -g socket@1.1.143`. Pinned to v1.
+- **1Password CLI (`op`)** — installed in `catalog/base/Dockerfile.harnessed-base` (best-effort;
+  warns and continues if `downloads.1password.com` is unreachable). Used for SSH commit signing
+  (`op-ssh-sign`). The SSH agent socket is forwarded from the host when present
+  (`launcher._ssh_agent_args`).
+- **Credential mounts** — handled by `src/harnessed/credmounts.py`. Credentials are referenced (via
+  mount, symlink, or token/broker URL) and never baked, copied, or snapshotted into any container or
+  volume. This is a hard constraint enforced in `CLAUDE.md`.
 
-`harnessed rescan <image>` resolves scanner tokens on the host from `~/.config/harnessed/.env{,.schema}`, injects them as container env, and writes its report to `<profile>/scan-report.json`. The build's own scan layer is deliberately credential-free.
+## Version Control / CI
 
-## Beads Issue Tracker — Dolt
+- **GitHub** — primary remote; `gh` CLI used in `mise.toml` tasks (e.g. `upgrade-pr`)
+- **GitHub Actions** — CI pipelines under `.github/workflows/`; all actions pinned to commit SHAs
+  (not mutable tags):
+  - `test.yml` — `pytest` on Python 3.12 + 3.13 (two separate jobs to preserve the required-check name)
+  - `lint.yml` — ruff + pyright + shellcheck; held at zero findings; uses `mise-action` to reproduce local tool versions
+  - `live.yml` — full podman integration suite; runs on push to `main`, nightly at 04:00 UTC, and on dispatch
+  - `pin-check.yml` — detects floating pins
+  - `deploy-web.yml` — web/wiki deployment
 
-- **What:** A per-project `dolt sql-server` instance, serving MySQL protocol on a Unix socket. Backs the Beads (`bd`) issue tracker.
-- **Service definition:** `catalog/services/beads-server/service.yaml` — `scope: project`, socket-backed.
-- **Image:** `catalog/services/beads-server/Dockerfile` — built FROM `ubuntu:24.04`, installs `dolt` and `bd` via `mise use -g "github:dolthub/dolt@${DOLT_VERSION}" "github:gastownhall/beads@${BEADS_VERSION}"`.
-- **Data dir:** `/data` inside the container, bind-mounted from the project's `.beads/` directory. Socket: `<project>/.beads/run/mysql.sock` (or equivalent per placement).
-- **Client env:** `HARNESSED_BEADS_SERVER_SOCKET` — exported by the launcher with the agent-side socket path.
-- **Sync:** `harnessed svc sync beads-server` execs `bd dolt push` inside the beads-server container to push `refs/dolt/data` to the git remote. `bd` must be baked into the service image (not the agent image) because `dolt sql-server` holds an exclusive lock on the data directory.
+## MCP Recipe Servers (catalog)
 
-## Agent Harness Credentials
+Recipes may ship MCP servers consumed by the harness through hatago.
 
-Each supported harness has its own credential mechanism.
+| Recipe | Transport | Notes |
+|--------|-----------|-------|
+| `ping` (via service) | Streamable-HTTP | Reference sidecar; global scope |
+| `agentmemory` | stdio (shim) | Proxies the agentmemory REST service |
+| `codebase-memory-mcp` | stdio | Static binary (tree-sitter); baked via `tools:`; mise.lock verifies sha256 |
+| `time` | stdio (uvx) | Hatago spawns as child |
+| `serena` | stdio/LSP | `serena init -b LSP` in install.sh |
+| `context-mode` | (recipe) | `catalog/recipes/context-mode/` |
+| `repowise` | stdio | `catalog/recipes/repowise/` |
+| `gstack` | (recipe) | `catalog/recipes/gstack/` |
 
-| Harness | Auth mechanism | Mount strategy |
-|---|---|---|
-| `claude` | **Primary:** `CLAUDE_CODE_OAUTH_TOKEN`, forwarded as a bare `-e` from the host env or an env-file (`_claude_oauth_token_args`, launcher.py:2073). **Legacy fallback:** `~/.claude/.credentials.json`, used only when no token is configured | With a token, **no credential file is mounted at all**. Without one, `_claude_creds_seed_mount` (launcher.py:2119) seeds a **per-instance copy** under `$XDG_STATE_HOME/harnessed/<inst>/` and mounts it **rw**, re-seeding when the copy has expired. Its own docstring calls this an acknowledged anti-pattern |
-| `omp` | `~/.omp/agent/` dir (auth + usage + sessions together, no separately-mountable credential file) | Host dir bind-mounted read-write; `--profile` is never used (it creates an isolated empty store) |
-| `opencode` | Config baked into harness image; project dir bind-mounted | Per `catalog/base/Dockerfile.harnessed-opencode` |
-| `codex` | Config baked; MCP pointed at hatago hub | Per `catalog/base/Dockerfile.harnessed-codex` |
-| `antigravity` | `agy` binary + baked config | Per `catalog/base/Dockerfile.harnessed-antigravity` |
+## Tool Vendors (Recipe Content)
 
-`CLAUDE_CONFIG_DIR` (claude) and `PI_CODING_AGENT_DIR` (omp) move config and credentials together on the host backend, so the per-stack host home holds skill/rule/command content while `sessions/`, `memories/`, and history are symlinked back to the shared store.
+Recipes pull upstream skill/tool content from external authors, pinned via `install.refs:`:
 
-## CI — GitHub Actions
+- **Superpowers** (Jesse Vincent / Prime Radiant) — `catalog/recipes/superpowers/`; pinned GitHub release tag; 14 Claude-canonical skills
+- **GSD Core** (opengsd.net) — `catalog/recipes/gsd-core/`; `npm:@opengsd/gsd-core@1.9.1` via pnpm
+- **Serena** — `catalog/recipes/serena/`; language-server-protocol MCP bridge
+- **OpenBrain** — `catalog/recipes/openbrain-example/`
+- **Caveman** — `catalog/recipes/caveman/`
 
-Three workflows in `.github/workflows/`:
-
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `test.yml` | PR + push to `main` | Runs hermetic `pytest` suite via `uv run --extra dev pytest`. No podman on runner; `HARNESSED_PODMAN`-gated integration tests skip. Python 3.12 via `astral-sh/setup-uv@v7`. |
-| `pin-check.yml` | Scheduled (Mondays 06:00 UTC) + `workflow_dispatch` | `harnessed update --check` over the catalog. Resolves live npm/PyPI/GitHub registries. Not a PR gate (a third-party release would fail unrelated PRs). Installs mise via `jdx/mise-action@v2` for aqua-backend resolution. |
-| `deploy-web.yml` | (separate trigger) | Deploys the `web/` directory. |
-
-## Corporate Proxy CA
-
-- **What:** An enterprise SSL-intercepting proxy CA certificate that must be trusted inside the container so `curl`/`pip`/`pnpm`/etc. downloads succeed.
-- **How injected:** Detected by `_corp_proxy_ca_secret_args()` in `launcher.py`. Passed to `podman build` as `--secret id=corp_proxy_ca,src=<cert>` — the `Dockerfile.harnessed-base` receives it via `RUN --mount=type=secret,id=corp_proxy_ca,...` and adds it to the system trust store without baking the cert into a layer.
-- **Service Dockerfiles:** A standard CA block is injected into service Dockerfiles automatically (see `CA_BLOCK` in `launcher.py`).
+All upstream content is pinned and fetched at build time; no `@latest` or `--branch main` is
+accepted (`PinValidationError` enforced in `src/harnessed/schema.py`).

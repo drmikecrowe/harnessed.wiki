@@ -14,7 +14,6 @@
 - [Recipe catalog](https://github.com/drmikecrowe/harnessed/wiki/recipe-catalog)
 - [System prompt & rules (proposed)](https://github.com/drmikecrowe/harnessed/wiki/system-prompt)
 - [Secrets](https://github.com/drmikecrowe/harnessed/wiki/secrets)
-- [Beads (issue tracking)](https://github.com/drmikecrowe/harnessed/wiki/beads)
 - [AWS SSO](https://github.com/drmikecrowe/harnessed/wiki/aws-sso)
 - [Pulumi (host login forwarding)](https://github.com/drmikecrowe/harnessed/wiki/pulumi)
 - [Egress & exposing services](https://github.com/drmikecrowe/harnessed/wiki/egress)
@@ -33,10 +32,8 @@
 - [Concerns](https://github.com/drmikecrowe/harnessed/wiki/CONCERNS)
 
 **Planning & Roadmap**
-- done/ (closed-out planning docs, browse in-repo)
-- open work: `bd ready` / `bd list --status=open` (this project's issue tracker, not a doc)
+- open work: [GitHub Issues](https://github.com/drmikecrowe/harnessed/issues)
 
 **Research & Prompts**
 - research/ (home-folder requirements per harness, browse in-repo)
 - prompts/ (reusable prompt templates, browse in-repo)
-- [Recipe build findings](https://github.com/drmikecrowe/harnessed/wiki/recipe-build-findings)

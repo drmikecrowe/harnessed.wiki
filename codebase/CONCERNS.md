@@ -1,93 +1,77 @@
 # Concerns & Technical Debt
 
-**Analysis Date:** 2026-07-31
+**Analysis Date:** 2026-08-15
 
 ## High Priority
 
-### launcher.py is 7008 lines — effectively a monolith
+### `launcher.py` is a 4931-line module holding 100 functions and both backends
 - **Location:** `src/harnessed/launcher.py`
-- **Impact:** The single largest maintenance risk in the codebase. Container lifecycle, host-native launch, image build, service management, credential forwarding, MCP emit, persist, staleness, daemon-state detection, and CLI dispatch all live in one file. Merges conflict constantly; it is hard to test any slice in isolation; the backend-abstraction epic (harnessed-0tk) cannot land cleanly until the seams are extracted.
-- **Fix approach:** The open epic harnessed-0tk calls for extracting a backend-interface seam (0tk.1). Start there: move container-run helpers into a `_container.py`, service lifecycle into `_service.py`, and host-native launch into `_host.py`. `schema.py` (2253 lines) is a distant second and should be reviewed for splitability once launcher is tamed.
+- **Impact:** The largest module in the tree by a factor of 1.5 over `schema.py` (3231) and 4× over `mounts.py` (1212); `src/harnessed/` totals ~20k lines across 37 modules, so a quarter of the application sits in one file. It carries the Typer CLI, the build path, auth wiring, the aoe bridge, **and** both `ExecutionBackend` implementations (`HostBackend:2167`, `ContainerBackend:2783`). The size is what makes the CWD and bare-`except` findings below easy to introduce and hard to see, and it forces most launch-path tests to stub at the module boundary rather than the unit.
+- **Fix approach:** The seam already exists — `backend.py` defines the contract and `tests/test_module_boundaries.py` enforces the one-way import. Extracting the two backend classes into their own modules is mechanical and does not change behavior; the co-location was a deliberate choice to avoid an import cycle (see `backend.py`'s docstring), so any split must keep the dependency pointing into `backend.py`.
+- **Note:** This concern predates the 2026-08-15 regeneration and was dropped from it without being fixed. Re-stated here at the current measured size.
 
-### compute_recipe_hash ignores catalog/services/ — stale images after service-only edits
-- **Location:** `src/harnessed/assemble.py:50-65`
-- **Impact:** Editing a service's `service.yaml` or Dockerfile does NOT change the stack image hash, so `harnessed build` considers the image current and skips a rebuild. The service sidecar image will be rebuilt (it has its own build path), but derived stack image label mismatches can cause a misleading "stale" warning at the wrong time or miss a needed rebuild of an image that embeds service config.
-- **Fix approach:** Filed as harnessed-p0t (P2). Include `catalog/services/<name>/` files in the hash digest for every service referenced by the stack. Mirror the `recipe.root.rglob("*")` pattern already used for recipe dirs.
+### `svc` command always resolves from CWD — no `--path` flag
+- **Location:** `src/harnessed/launcher.py:4657`
+- **Impact:** The `svc` command unconditionally calls `Path.cwd().resolve()` with no `path` parameter accepted. Every other run-path (`host_run`, `container_run`, `setupenv`) accepts a `--path` flag and falls back to CWD only if unset. The CLAUDE.md constraint "Never key build/assembly off the CWD" is violated for `svc` — invoking it from a wrong directory silently uses the wrong project key, producing confusing "service not found" errors.
+- **Fix approach:** Add a `--path` optional argument mirroring the pattern at `launcher.py:2320` and `launcher.py:2619`.
 
-### Host-native svc launch passes project_path as mount_path — skips widening
-- **Location:** `src/harnessed/launcher.py:5134`
-- **Impact:** In the host-native launch path, `_ensure_services` is called with `mount_path=project_path` (the raw project directory), not the widened mount path computed by `_resolve_mount_path`. For a bare + linked-worktree layout the widened path is the container of the bare repo, and services with `location: in_repo` rely on the wider mount for git remote operations (`bd dolt push`). With the narrower path the service container cannot see sibling worktrees, causing git operations to fail silently or error. The container launch path at line 5432 passes `mount_path` correctly; host-native does not.
-- **Fix approach:** Filed as harnessed-wnf (P3). Compute the widened mount path before calling `_ensure_services` in the host-native path, matching what the container launch path does.
+### `launchenv.py` exception handlers swallow error context on cleanup paths
+- **Location:** `src/harnessed/launchenv.py:160`, `src/harnessed/launchenv.py:216`
+- **Impact:** Both `_write_op_env_file` and `_normalize_plain_env_file` use bare `except Exception` during temp-file cleanup before re-raising. If the secondary `os.unlink` itself raises an `OSError`, the original exception is lost in Python's exception chaining only if the cleanup `OSError` propagates — but there is no `raise ... from exc` to preserve the original. In practice the cleanup is wrapped in its own `except OSError: pass`, so the primary exception does re-raise. The real risk is diagnostic: if `os.chmod` or `os.fdopen` fails in an unusual way, the stack trace entry pointing at the real cause may be obscured.
+- **Fix approach:** Use `except Exception as exc: ... raise` instead of bare `except Exception` to ensure the cause stays in `__context__`.
 
-### Service secret deletion locks out a healthy sidecar (no rotation path)
-- **Location:** `src/harnessed/launcher.py` (service credential handling), `catalog/services/`
-- **Impact:** Filed as harnessed-1vx (P3 bug). Deleting a service secret while the sidecar is running leaves clients unable to authenticate against a server that is still healthy. There is no graceful rotation path — the only recovery is manual sidecar restart.
-- **Fix approach:** Either prohibit secret deletion while the service is running (with a clear error), or add a `harnessed svc restart` command that re-seeds credentials atomically.
-
-### gsd-core permission rules are non-durable across launches
-- **Location:** Filed as harnessed-8ej (P2 epic)
-- **Impact:** Permission rules are ineffective and do not survive container restarts. This is a security-surface gap — permissions that appear to be in force may not be.
-- **Fix approach:** Track harnessed-8ej; the fix requires durability in the per-pod permission layer.
-
----
+### No dedicated test file for the `svcstate.py` service lifecycle
+- **Location:** `src/harnessed/svcstate.py`
+- **Impact:** Scoped claim — `svcstate.py` is **not** untested. `_service_refs` (`svcstate.py:274`) is exercised from seven test files (`test_service_refs.py`, `test_launcher_services.py`, `test_project_scoped_services.py`, `test_stable_port.py`, `test_backend_seam.py`, `test_launch_host.py`, `test_capmatrix.py`), several through the `launcher` re-export. The real gap is narrower: the **lifecycle dispatch** (`up`, `down`, `recreate`, `sync`) and the three `subprocess.run` callsites for podman inspect/pod/exec have no dedicated coverage, so a regression there is invisible unless another test incidentally crosses it.
+- **Fix approach:** Add `tests/test_svcstate.py` with monkeypatched `subprocess.run` covering the `up`/`down`/`recreate` dispatch and the timeout path.
 
 ## Medium Priority
 
-### _is_daemon_state short-circuits on directory name "daemon" before content check
-- **Location:** `src/harnessed/launcher.py:4055-4057`
-- **Impact:** The function's docstring explicitly says identification is "by CONTENT, not by name" and that "a recipe is free to ship a directory with any name." Yet line 4055 returns `True` immediately if `entry.name == "daemon"`. A recipe that ships a directory called `daemon/` for its own purposes would be misidentified as Claude Code daemon state and silently preserved across rebuilds, stranding the recipe content.
-- **Fix approach:** Filed as harnessed-1d3 (P3). Remove the name-shortcut; rely solely on the `_DAEMON_STATE_MARKERS` content check, which is unambiguous.
+### `capability.py` mkdtemp ownership contract is implicit and untested
+- **Location:** `src/harnessed/capability.py:510`, `src/harnessed/capability.py:899`
+- **Impact:** `_launch_stack_headless` and a second callsite allocate a temp project dir with `tempfile.mkdtemp` and document "CALLER owns its lifetime". The comment at line 507 warns that deleting the dir while the pod runs breaks `podman exec`. If a caller forgets cleanup or raises before teardown, the scratch dir leaks under `/tmp`. The test suite never exercises the pod layer (CLAUDE.md: "suite runs no `podman build` and no `harnessed container-run`"), so no test can catch a missing cleanup.
+- **Fix approach:** Return the temp path alongside the launch result so a `try/finally` at the call site is structurally required, or convert to a context manager.
 
-### Bare `except Exception:` with silent return in launcher.py
-- **Location:** `src/harnessed/launcher.py:2550`, `src/harnessed/launcher.py:2569`
-- **Impact:** Both clauses return `False` without logging. Line 2550 is in `_is_user_catalog_stack` (a path-resolution guard); line 2569 is in `has_token` (a credential-presence check). A programming error (wrong type, AttributeError, PermissionError) would silently suppress the check, causing wrong behavior downstream — either treating a non-user-catalog stack as one, or treating a missing token as present. The BLE001-suppressed catch at line 1070 is intentional and annotated; these two are not.
-- **Fix approach:** Narrow each to the specific exceptions that represent expected-failure conditions (`OSError`, `ValueError`). Add at minimum a debug-level log before returning `False`.
+### `launcher.py:3266` bare `except Exception` on build failure cleanup
+- **Location:** `src/harnessed/launcher.py:3266`
+- **Impact:** The `container_run` cleanup block (cleans up an orphan minted manifest on build failure) uses `except Exception` with no comment explaining what exceptions are expected or what would be missed. Unlike the annotated `noqa: BLE001` handlers in `aoe.py`, this one carries no rationale. A `SystemExit` or `KeyboardInterrupt` would pass through (not swallowed), but `typer.Exit` — which `_build_stack` raises for recoverable CLI errors — is caught, preventing the manifest orphan cleanup from running when `_build_stack` exits with code 0.
+- **Fix approach:** Narrow to `except (Exception, typer.Exit)` with explicit handling, or document intent with a `noqa` comment.
 
-### Most subprocess.run calls in launcher.py lack timeout — hangs possible
-- **Location:** `src/harnessed/launcher.py:161`, `168`, `177`, `263`, `389`, `584`, `884`, `953`, `1091`, `1345`, `1351`, `1388`, `1505`, `1555`, `1592`, `1596`, `1627`, `1642`, `1661`, `1787`, `1799`, `2332`, `2366` (and more — 62 total calls, majority without timeout)
-- **Impact:** `subprocess.run` without `timeout=` hangs indefinitely if podman becomes unresponsive (e.g., during a network partition while pulling, or a runc deadlock). The process is killed only by the user or the OS. `scan.py:160` and `capability.py` correctly set `timeout=` per call; launcher.py is inconsistent.
-- **Fix approach:** Add an optional `timeout` kwarg to the `_podman` helper at line 448 and propagate it. Audit each call: podman write operations (rm, create, build) should have a timeout on the order of minutes; inspect/status calls should be seconds.
+### `subprocess.run` calls without `timeout` in `svcstate.py`
+- **Location:** `src/harnessed/svcstate.py:213`, `src/harnessed/svcstate.py:353`, `src/harnessed/svcstate.py:404`
+- **Impact:** All three `subprocess.run` calls in `svcstate.py` omit `timeout=`. A hung or unreachable podman daemon blocks the calling process indefinitely. `launcher.py` wraps podman calls in `_bounded()` which enforces `_PODMAN_QUERY_TIMEOUT`; `svcstate.py` calls `subprocess.run` directly and has no such guard.
+- **Fix approach:** Replace direct `subprocess.run` with `_bounded()` using `_PODMAN_QUERY_TIMEOUT`, matching the pattern used in `launcher.py`.
 
-### beads-server restart wedges live sessions (open P1 bug)
-- **Location:** Filed as harnessed-kf9 (P1 bug)
-- **Impact:** In published-port mode, restarting the beads-server sidecar pins live agent sessions to the old unix socket reference, causing them to lose access to the beads service without any error surfaced to the user.
-- **Fix approach:** Track harnessed-kf9; root cause and fix are still under investigation.
-
-### env-file token detection can silently remount credential file
-- **Location:** Filed as harnessed-9hp.3 (P2 bug)
-- **Impact:** The guard that detects token presence in an env-file may silently remount the credential file even when it should not. A missed guard means credentials are forwarded in contexts where they should not be, widening the blast radius of a compromised container.
-- **Fix approach:** Track harnessed-9hp.3; requires tightening the detection logic.
-
----
+### `_SHARED_IMAGES_BUILT` process-level set is never cleared
+- **Location:** `src/harnessed/launcher.py:513`
+- **Impact:** The module-level set `_SHARED_IMAGES_BUILT` tracks which shared images have been built this process. Under `--jobs > 1`, images are correctly built once. But if a build fails partway and the image is left in a broken state, re-running in the same process (e.g., via test harness) would skip the rebuild because the set already contains the image tag. In production CLI use (one process per invocation) this is harmless; in tests that call into `_build_shared_once` directly, it can mask test isolation failures.
+- **Fix approach:** Accept for production use; add a reset fixture or monkeypatch in tests that exercise the shared-image path.
 
 ## Low Priority / Improvement Opportunities
 
-### schema.py is the second-largest module at 2253 lines
-- **Location:** `src/harnessed/schema.py`
-- **Note:** Validation, defaults, coercion, and model definitions are all co-located. Not an immediate risk (it has test coverage via `tests/test_schema.py` and `tests/test_schema_thread_safety.py`), but splitting validation logic from model definitions would improve readability and isolated testing.
+### `credmounts.py` bare `except Exception` without `noqa` rationale
+- **Location:** `src/harnessed/credmounts.py:274`, `src/harnessed/credmounts.py:293`
+- **Note:** Both handlers carry `# noqa: BLE001` but no inline explanation of what is expected to be caught. The equivalent handlers in `aoe.py` explain the "never fail a launch" rationale. Without a comment, a reader cannot tell whether the silent suppression is intentional for all exceptions or is missing an `as exc` for logging.
 
-### SSE deprecation warns but does not reject
-- **Location:** `src/harnessed/schema.py:1031`
-- **Note:** The schema emits a user-facing warning that SSE transport is deprecated, but does not fail validation. A recipe silently using `transport: sse` will warn but still assemble. As SSE is deprecated per the architecture constraint ("Streamable-HTTP MCP only"), validation should eventually reject it with a migration hint.
+### `Path.cwd()` fallback pattern repeated across five call sites
+- **Location:** `src/harnessed/launcher.py:2320`, `:2619`, `:3275`, `:4657`, `:4792`
+- **Note:** The pattern `Path(path).resolve() if path else Path.cwd()` appears four times as a correct, guarded fallback. Line 4657 omits the guard entirely (no `path` parameter). Extracting the pattern to a helper would make future violations easier to spot.
 
-### Network-bound hostspike test balloons suite runtime
-- **Location:** Filed as harnessed-5jo (P3)
-- **Note:** The network-bound test stretches suite runtime from ~66 s to ~626 s. It should be marked with a pytest marker (`@pytest.mark.slow` or `@pytest.mark.network`) and excluded from the default `pytest -q` invocation, with CI running it on a separate job.
+### `launchenv.py` env-file quote-stripping is single-level only
+- **Location:** `src/harnessed/launchenv.py:179`
+- **Note:** `_parse_plain_env_line` strips exactly one pair of surrounding quotes. Nested or escaped quotes (e.g., `KEY="val with \"inner\""`) are not handled. This is unlikely in practice but is an undocumented limitation that could confuse users who author complex `.env` files.
 
-### noqa suppressions are minimal and justified
-- **Location:** `src/harnessed/update.py:283`, `src/harnessed/launcher.py:272`, `:1070`, `:2663`
-- **Note:** Four `noqa` annotations exist: `S310` (fixed-host urlopen), `BLE001` (annotated broad catch), `E731`/`E306` (cosmetic style). None suppress real risk; no action needed.
-
----
+### No integration test for `update.py` against a real registry
+- **Location:** `src/harnessed/update.py`, `tests/test_update_*.py`
+- **Note:** Update tests (`test_update_pins.py`, `test_update_cooldown.py`, `test_update_release_selection.py`) mock `urllib.request` calls. The suite never makes a live HTTPS request to the ghcr.io or PyPI registries, so a registry API change or auth regression would not be caught until a user hits it.
 
 ## TODOs and FIXMEs Found
 
-None found in `src/harnessed/`. All tracked debt lives in beads (43 open issues as of analysis date).
-
----
+No `TODO`, `FIXME`, `HACK`, `XXX`, or `WORKAROUND` markers were found in `src/`, `catalog/`, `tools/`, or `tests/`. The `deprecated` markers found are all documentation notes about SSE transport being superseded by Streamable HTTP — enforced at build time in `schema.py:1306` — not open work items.
 
 ## Missing or Weak Areas
 
-- **No backend abstraction layer:** All container operations go through direct `subprocess.run([rt, ...])` calls scattered across launcher.py. The backend-abstraction epic (harnessed-0tk) is the right fix, but until it lands there is no seam to swap podman for another runtime in tests, making integration tests depend on a real container runtime.
-- **No integration tests for project-scoped service lifecycle:** `tests/test_launcher_scan.py` and `tests/test_launcher_build.py` cover image build paths, but the project-scoped service lifecycle (keyed by git-common-dir, bind-mount data dir) has no dedicated test file. The harnessed-wnf and harnessed-1vx bugs live in exactly this untested area. A test that validates mount widening in the host-native path would have caught harnessed-wnf before it was filed.
-- **Bare worktree / credential gutting incident (harnessed-0cw) has no root-cause prevention:** The 2026-07-21 incident (rmtree over live daemon state, credential file zeroed) was mitigated by `_clear_host_home_except_runtime`. The root cause of _why_ the credential file was overwritten remains open (harnessed-0cw, P2). Until that is understood, the fix is an incomplete guard.
+- **`svcstate.py`'s lifecycle dispatch lacks dedicated coverage** — `_service_refs` is well covered via seven test files, but the `up`/`down`/`recreate`/`sync` paths and their three `subprocess.run` callsites are not directly tested.
+- **`podman build` and `harnessed container-run` paths** are structurally unreachable by the test suite (documented in CLAUDE.md); `capability.py`, `volumes.py`, and the build side of `launcher.py` have coverage only for schema/assembly logic, not for live container behavior.
+- **Corporate proxy CA injection** (`_service_dockerfile_with_ca`) has no test — the function is only exercised if a cert file is present on the test host, which is never true in CI.
+- **`aoe.py`'s live-binary path** needs `aoe` on PATH, so `test_aoe_real.py` (123 lines) skips in most CI environments. The module itself is **not** thinly tested: `tests/test_aoe.py` is 1188 hermetic lines covering identity derivation, grouping, dedup and the detached write path. Only behavior that depends on a real `aoe` binary goes unverified in CI.

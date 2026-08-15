@@ -209,9 +209,7 @@ compact severity summary in the build log and writes a report.
 
 ## Recipe build & test FAQ
 
-Hard-won answers from exercising the recipe → `build` → `test` loop end to end. The full
-engineering log (symptom → root cause → fix per issue) is in
-[docs/recipe-build-findings.md](https://github.com/drmikecrowe/harnessed/wiki/recipe-build-findings).
+Hard-won answers from exercising the recipe → `build` → `test` loop end to end.
 
 - **I edited `src/harnessed/*.py` but `harnessed build` still behaves the old way.** The assembler
   runs in-process on the host, so edits under `src/harnessed/` take effect immediately with no image
@@ -247,16 +245,16 @@ engineering log (symptom → root cause → fix per issue) is in
 - **Can a recipe be restricted to one harness?** No — recipes are harness-independent by design.
   Every harness consumes the same Claude-canonical profile, so a recipe never declares a `harnesses:`
   field. If a recipe needs harness-specific install steps, branch on the `${HARNESS}` build arg
-  *inside* its Dockerfile. (A "claude stack" is simply `harness: claude` with whatever recipes you
-  want — there is no such thing as a claude-only *recipe*.)
+  *inside* its Dockerfile. (A stack is harness-free too — the harness is chosen at run time,
+  `harnessed container-run <harness> --stack <name>`. There is no such thing as a claude-only
+  *recipe*, and no `harness:` field on a stack.)
 
 - **A Dockerfile recipe's `expect:` capability isn't verified.** Known gap — `recipe.expect` is parsed
   but not yet wired into the capability oracle, and the derived `Dockerfile.harnessed-<stack>` image
-  is emitted but not yet built/run by the launcher. See findings F7/F8.
+  is emitted but not yet built/run by the launcher.
 
 ## See also
 
-- [docs/recipe-build-findings.md](https://github.com/drmikecrowe/harnessed/wiki/recipe-build-findings) — the engineering findings log behind this FAQ.
-- [docs/harnessed-design.md §15 & §17](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* (host-native execution, docs cadence).
+- [docs/harnessed-design.md](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design) — the *why* behind the design.
 - [secrets.md](https://github.com/drmikecrowe/harnessed/wiki/secrets) — the opt-in varlock + 1Password workflow.
 - [README.md](https://github.com/drmikecrowe/harnessed/blob/main/README.md) — the command surface and quickstart.

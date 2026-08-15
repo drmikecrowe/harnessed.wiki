@@ -1,356 +1,183 @@
 # Testing
 
-**Analysis Date:** 2026-07-31
-
-Test framework, structure, and patterns for `tests/`. Follow these exactly when writing new tests.
-
----
+**Analysis Date:** 2026-08-15
 
 ## Framework
 
-- **pytest** >= 8 (`[project.optional-dependencies].dev` in `pyproject.toml`)
-- **pytest-cov** for coverage (no coverage config beyond that)
-- **jsonschema** >= 4 for catalog-schema validation tests
-- Config: `[tool.pytest.ini_options]` → `testpaths = ["tests"]` in `pyproject.toml`
-
----
-
-## Running Tests
-
-### Setup (once per worktree)
-
-```bash
-mise trust && mise exec -- uv sync --extra dev
-```
-
-The `--extra dev` flag is **required**. Without it, `pytest` is not installed and `uv run pytest`
-silently falls through to a system `pytest` on a different Python, producing
-`ModuleNotFoundError: No module named 'harnessed'` on every test — which looks like a broken
-checkout rather than a missing extra.
-
-The venv is per-branch: `mise.toml` sets `UV_PROJECT_ENVIRONMENT` to
-`~/.local/share/harnessed/venvs/<branch>/.venv`. A fresh worktree starts with no venv; a plain
-`uv sync` without `--extra dev` silently installs the project without pytest.
-
-### Fast unit + assembly tests (default; no containers)
-
-```bash
-mise exec -- uv run pytest -q
-```
-
-This covers all tests that do not require podman. Run before every PR.
-
-### Live container tests (podman-gated)
-
-```bash
-HARNESSED_PODMAN=1 mise exec -- uv run pytest tests/test_recipes_integration.py
-```
-
-Builds each catalog stack and asserts every declared skill/command/plugin/MCP is present in the
-running container. Gated behind `HARNESSED_PODMAN=1` so the default suite remains fast.
-
----
-
-## Two-Tier Test Architecture
-
-Every test file falls into one of two tiers:
-
-1. **Fast unit / assembly tests** — no containers, no network, no podman. The default `pytest`
-   run. These cover: schema parsing, emit logic, path resolution, assembly oracle (does the stack
-   assemble without error?), capability oracle (do declared capabilities match what's shipped?),
-   host-launch logic, pin and lint validators, wheel packaging.
-
-2. **Live container tests** (`HARNESSED_PODMAN=1`) — build real images and assert capabilities
-   exist in running containers. Only `tests/test_recipes_integration.py` is in this tier.
-
----
+- **pytest** `>=8`, configured in `pyproject.toml` `[tool.pytest.ini_options]`
+- All dev dependencies declared under `[project.optional-dependencies].dev` — never rely on a developer's PATH
+- `pytest-randomly` randomises test order every run; every count the suite reports rests on it being deterministic, and order-dependence stays visible this way
+- `hypothesis >=6` for property-based tests
+- `pytest-cov` for coverage; `diff-cover` for branch-restricted coverage
+- `mutmut` for mutation testing
 
 ## Test Structure
 
-Tests live exclusively under `tests/`. There is no `src/`-adjacent test layout.
-
 ```
 tests/
-├── conftest.py                         # shared autouse fixtures
-├── fixtures/                           # on-disk YAML fixture trees
-│   ├── recipes/                        # minimal recipe dirs (low-recipe, npm-recipe, svc-recipe)
-│   ├── services/                       # minimal service dirs
-│   └── stacks/                         # minimal stack dirs (low-stack, npm-stack, svc-stack)
-└── test_*.py                           # one file per module/feature (70+ files)
+├── conftest.py       # shared fixtures, live-verification accounting, FORCE_COLOR pop
+├── support.py        # shared helpers: podman gate decorator, patch_all()
+├── fixtures/         # static fixture files used by multiple test modules
+├── test_schema.py    # schema validators, parse logic
+├── test_launcher_*.py  # launcher sub-systems (build, install, init, scan, …)
+├── test_emit.py      # profile assembly output
+├── test_paths.py     # path resolution
+└── …                 # ~100 test files total, >2200 tests
 ```
 
-Use `class TestXxx:` to group related tests. Standalone tests that do not fit a group are bare
-`def test_…()` functions. There is no hard rule; choose whichever is clearer:
+`tests/` is added to `pythonpath` in `pyproject.toml`, making `support` and `conftest` importable as top-level modules by the suite. Pyright also receives this path via `extraPaths = ["tests"]`.
+
+## Running Tests
+
+**Always use the wrapper script. Never hand-compose `mise`/`uv`/`pytest`.**
+
+```bash
+tools/run-tests.sh                          # whole suite, quiet
+tools/run-tests.sh tests/test_schema.py     # one file
+tools/run-tests.sh -k install -x           # filter, stop on first failure
+```
+
+The script exists because three independent traps make the suite fail locally while CI stays green:
+
+1. **Per-branch venvs.** `mise.toml` sets `UV_PROJECT_ENVIRONMENT` to `~/.local/share/harnessed/venvs/<branch>/.venv` — outside the repo, unreachable from a fresh worktree. `run-tests.sh` runs `uv sync --extra dev` first, which is a no-op when already in sync.
+2. **`--extra dev` is mandatory.** A plain `uv sync` omits pytest. `uv run pytest` then silently falls back to a system pytest on a different Python, where every test errors `ModuleNotFoundError: No module named 'harnessed'`.
+3. **`mise trust` in fresh worktrees.** The script runs `mise trust` (a no-op once trusted) before any command.
+
+Record the baseline test count before making changes. A count drop is a regression even if new tests pass.
+
+**A green run is not end-to-end proof.** The suite runs no `podman build` and no `harnessed container-run`; those require the live layer.
+
+## Live / Podman Gate
+
+Tests that exercise real podman or external binaries are gated behind `HARNESSED_PODMAN=1`. Use the `support.podman` decorator — do not write the `skipif` inline:
 
 ```python
-# src: tests/test_schema.py
-class TestValidateNoRawNpm:
-    def test_clean_recipe_passes(self): ...
-    def test_npm_command_raises(self): ...
-    def test_pnpm_command_passes(self): ...
-
-# standalone — tests/test_capability_tests.py
-def test_discover_finds_only_sh_files_sorted(tmp_path): ...
-def test_fold_pass(): ...
+# tests/support.py
+def podman(func):
+    """Gate a test on `HARNESSED_PODMAN=1` and mark it as one the gate governs."""
+    gated = pytest.mark.skipif(
+        not PODMAN_REQUESTED, reason="set HARNESSED_PODMAN=1 for live podman tests"
+    )(func)
+    return pytest.mark.live_podman(gated)
 ```
 
----
+The `live_podman` marker is what allows the run's accounting in `conftest.py` to be honest. When `HARNESSED_PODMAN=1` is set but the gate-governed tests still skip (e.g., image not built), `conftest.pytest_sessionfinish` sets `exitstatus = 1` — asking for live verification and silently delivering none is treated as a failure.
 
-## conftest.py: Autouse Fixtures and Module-Level Traps
+```bash
+HARNESSED_PODMAN=1 tools/run-tests.sh   # run with live podman layer
+```
 
-`tests/conftest.py` contains two autouse fixtures and one **module-level side-effect** that must
-not be changed without understanding the trap it resolves.
+CI runs the two layers in **separate workflows** — do not read the hermetic one as "CI never runs podman":
 
-### FORCE_COLOR must be popped at module level
+- **`.github/workflows/test.yml`** is hermetic by design. No podman on the runner, so every `HARNESSED_PODMAN`-gated test skips.
+- **`.github/workflows/live.yml`** is the live layer and **does** set `HARNESSED_PODMAN: "1"` (`live.yml:154`). It runs on push to `main`, on a nightly `0 4 * * *` cron, and on manual dispatch — but deliberately **not** on `pull_request`, because `podman build` minutes on every PR would get the job muted, and a disabled check verifies as little as a skipped one.
+
+The terminal summary always reports how many live tests did NOT run.
+
+## Fixtures and Shared Helpers
+
+### `tests/conftest.py`
+
+Provides:
+- `pytest_configure`: registers `live` and `live_podman` markers
+- `pytest_terminal_summary`: prints which live tests were skipped and why
+- `pytest_sessionfinish`: fail-closed guard when `HARNESSED_PODMAN=1` was set
+- `catalog_local_restored(checkout)`: context manager that snapshots and restores `catalog-local/` symlinks after a test; lives here (not `support.py`) because `test_live_gate_accounting` copies conftest verbatim into a `pytester` sandbox where `support` is not importable
+- Module-level `os.environ.pop("FORCE_COLOR", None)`: must run before any module that constructs a `rich.Console`; a fixture runs too late
+
+### `tests/support.py`
 
 ```python
-# tests/conftest.py
-# MODULE LEVEL, NOT A FIXTURE — and that is the whole point.
-os.environ.pop("FORCE_COLOR", None)
+# Shared helpers
+def podman(func) -> func:          # gate + mark decorator for live tests
+def patch_all(monkeypatch, name, value) -> None:  # patch a name in ALL loaded harnessed.* modules
 ```
 
-`rich` reads `FORCE_COLOR` when a `Console` is constructed. `launcher.py` builds `_out`/`_err`
-at module import. An autouse fixture runs AFTER the import and is therefore too late. Terminal
-shell integration (Ghostty exports `FORCE_COLOR=3`) sets it without the developer opting in, so
-ANSI escapes appear inside `CliRunner`-captured output and any plain-string assertion fails:
-`"no such stack 'x'"` is not in `"\x1b[1;31merror:\x1b[0m no such stack \x1b[32m'x'\x1b[0m"`.
-
-**Do not move this pop into a fixture. Do not add a parallel pop in a fixture.**
-
-### `_isolated_user_catalog` (autouse)
-
-Points `$XDG_CONFIG_HOME` at an empty `tmp_path_factory` directory for every test. Without this,
-the user overlay at `~/.config/harnessed/catalog` shadows repo stacks by name, producing
-machine-dependent results in CI vs. local.
-
-The fixture also symlinks `containers/` back into the fake XDG root so rootless podman finds its
-`storage.conf` (which declares a non-default `graphroot` on some machines). Without the symlink,
-`HARNESSED_PODMAN=1` tests would get `dial tcp [::1]:443: connect: connection refused` instead
-of using the real image store.
-
-### `_git_identity` (autouse)
-
-Sets `GIT_AUTHOR_*` and `GIT_COMMITTER_*` environment variables so that tests creating throwaway
-git repos and committing (`git commit`) succeed in CI, where no global `~/.gitconfig` identity exists.
-
----
-
-## Fixtures and Test Data
-
-### `tmp_path` and `monkeypatch`
-
-Use `tmp_path` (per-test isolated directory) for all filesystem operations. Use `monkeypatch`
-for environment variables and function/method patching:
+`patch_all` is the correct way to monkeypatch any helper called from more than one harnessed module. A `from .x import y` binds `y` into the importing module's globals; patching only one module leaves the real binding live in every other. `patch_all` raises if no loaded module binds the name, so a typo or rename fails loudly.
 
 ```python
-# tests/test_launch_host.py
-def test_host_home_is_keyed_by_stack_and_harness_only(self, monkeypatch, tmp_path):
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    assert paths.host_home("s", "claude") == tmp_path / "harnessed" / "home" / "s" / "claude"
+# tests/test_launcher_*.py — typical usage
+support.patch_all(monkeypatch, "_host_os", lambda: "darwin")
 ```
 
-### On-disk fixture trees
+### `tests/fixtures/`
 
-`tests/fixtures/` holds minimal catalog trees for tests that need real YAML on disk:
+Static files (YAML manifests, Dockerfiles, config seeds) consumed by multiple test modules.
 
-```
-tests/fixtures/recipes/low-recipe/recipe.yaml
-tests/fixtures/stacks/low-stack/stack.yaml
-```
+## Test Organisation Pattern
 
-Use these for tests that load catalog objects via `load_recipe()` or `load_stack()` with an
-explicit `root=` argument.
-
-### Private factory functions
-
-Tests that need multiple object variants use private factory functions (leading underscore) rather
-than parameterized fixtures. Keep them local to the test module:
+Tests are grouped into classes when they share a subject or setup:
 
 ```python
 # tests/test_schema.py
-def _make_recipe(name: str = "test", servers: list | None = None) -> Recipe:
-    return Recipe(name=name, servers=servers or [], root=Path("/tmp/fake-recipe"))
+class TestValidateNoRawNpm:
+    def test_clean_recipe_passes(self):
+        r = _make_recipe()
+        validate_no_raw_npm(r)  # must not raise
 
-# tests/test_install_script.py
-def _recipe(tmp_path, name="r", *, install: str | None = None, script_body: str = "true\n"):
-    d = tmp_path / name
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "recipe.yaml").write_text(f"name: {name}\n")
-    (d / "install.sh").write_text(script_body)
-    return load_recipe(d, strict=True)
+    def test_npm_command_raises(self):
+        r = _make_recipe(servers=[McpServer(name="s", command="npm", args=["install"])])
+        with pytest.raises(RecipeLintError, match="pnpm"):
+            validate_no_raw_npm(r)
+
+    def test_npx_command_raises(self):
+        r = _make_recipe(servers=[McpServer(name="s", command="npx", args=["some-pkg"])])
+        with pytest.raises(RecipeLintError, match="pnpm dlx"):
+            validate_no_raw_npm(r)
 ```
 
----
+Standalone tests (not in a class) are used for single-concern checks that do not benefit from grouping.
 
-## Mocking
+## Mocking Approach
 
-Use `monkeypatch.setattr` for function and attribute patching. Never import `unittest.mock` —
-the test suite does not use `MagicMock` or `@patch`.
+- `monkeypatch` (pytest built-in) for attribute and env-var patching
+- `support.patch_all(monkeypatch, name, value)` when a helper is imported across multiple modules
+- No dedicated mock library by convention; prefer direct substitution via monkeypatch. One deliberate exception: `tests/test_persist_mounts.py` uses `unittest.mock`
 
-### Patching subprocess/exec calls
+## `tmp_path` for Filesystem Isolation
 
-When testing code that calls `os.execvpe` or `subprocess`, monkeypatch the attribute on the
-imported module, not on the stdlib directly:
+Use the pytest `tmp_path` fixture to build minimal catalog trees for schema and path tests. The catalog lookup functions accept an explicit `root` argument precisely to enable this:
 
 ```python
-# tests/test_launch_host.py
-def test_launch_host_flag_assembles_and_execs_claude(self, monkeypatch, tmp_path):
-    captured: dict = {}
-
-    def fake_execvpe(file, argv, env):
-        captured.update(file=file, argv=argv, ccd=env.get("CLAUDE_CONFIG_DIR"))
-        raise SystemExit(0)  # execvpe replaces the process; halt cleanly instead
-
-    monkeypatch.setattr(launcher.os, "execvpe", fake_execvpe)
-    monkeypatch.setattr(launcher.os, "chdir", lambda *_a: None)
+# tests/test_schema.py
+def test_minimal_stack_loads(self, tmp_path):
+    (tmp_path / "stacks" / "mystack").mkdir(parents=True)
+    (tmp_path / "stacks" / "mystack" / "stack.yaml").write_text("name: mystack\n")
+    stack = load_stack("mystack", root=tmp_path)
+    assert stack.name == "mystack"
 ```
 
-### Patching launcher internals
+## Mutation Testing
 
-Patch module-level functions as attributes of the module object:
+`mutmut` is configured in `pyproject.toml` `[tool.mutmut]`:
 
-```python
-monkeypatch.setattr(launcher, "_service_refs", lambda _s: ["beads-server"])
-monkeypatch.setattr(launcher, "_runtime", lambda: "podman")
-monkeypatch.setattr(launcher, "_ensure_services", lambda rt, stack, **kw: ensured.append((rt, stack)))
+```toml
+paths_to_mutate = ["src/harnessed/"]
+tests_dir = ["tests/"]
+also_copy = ["tests/", ".github/", "catalog/", "tools/", "schemas/", "mise.toml", "README.md"]
 ```
 
----
+`also_copy` is wide because many tests assert against repo assets (workflow YAML, catalog files, shell scripts under `tools/`). Two known limitations:
+1. The `src/harnessed/catalog` symlink does not exist in mutmut's tree — export `HARNESSED_DIR=$PWD` when running mutmut.
+2. mutmut dereferences symlinks, so tests asserting a path IS a symlink fail in the mutants tree — narrow the run to the relevant test files.
 
-## CLI Tests
+Targeted invocation:
 
-Use `typer.testing.CliRunner` to invoke CLI commands without spawning a subprocess:
-
-```python
-# tests/test_launch_host.py
-from typer.testing import CliRunner
-from harnessed import launcher
-
-runner = CliRunner()
-
-result = runner.invoke(launcher.app, ["host-run", "hostspike", "claude", str(tmp_path)])
-assert result.exit_code == 0, result.output
+```bash
+HARNESSED_DIR=$PWD mise exec -- uv run --extra dev mutmut run "*<function>*"
 ```
 
-The `CliRunner` does not allocate a TTY. Combined with the module-level `FORCE_COLOR` pop in
-`conftest.py`, this ensures rich emits plain text and assertions on output substrings work.
+## Coverage
 
-If an ANSI assertion fails (`"error:" not in result.output` when there are escape codes), the
-environment is wrong — do not strip ANSI in the test. See the conftest.py note above.
+- `pytest-cov` collects coverage during the normal test run
+- `diff-cover` restricts the coverage report to lines changed on the current branch — the relevant number for a PR, not the whole-codebase percentage
 
----
+## FORCE_COLOR / ANSI in Assertions
 
-## Exception Testing
+`tests/conftest.py` pops `FORCE_COLOR` at module import time (before any `rich.Console` is constructed). Never "fix" a plain-text-vs-ANSI assertion failure by editing the assertion — it means the environment is wrong. The test must run in an environment where `FORCE_COLOR` is unset, which `run-tests.sh` guarantees.
 
-```python
-with pytest.raises(RecipeLintError, match="pnpm"):
-    validate_no_raw_npm(r)
+## What Is Not Tested by the Suite
 
-with pytest.raises(SchemaError, match="stack manifest not found"):
-    load_stack(tmp_path / "nonexistent")
-```
-
-Always supply `match=` with a string that identifies the specific error, not just the exception
-class. This prevents a test from passing on the wrong failure path.
-
----
-
-## Parametrize
-
-Use `@pytest.mark.parametrize` directly — no alias. Use it at the class method level when the
-parametrized dimension is a variant of one scenario:
-
-```python
-# tests/test_paths.py
-@pytest.mark.parametrize("bad", ["..", "beads/..", "../beads", "beads//stealth", "/beads", "beads/", ""])
-def test_rejects_path_traversal(self, bad): ...
-
-# tests/test_catalog_json_schemas.py
-@pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_schema_is_well_formed(kind): ...
-```
-
-Use `pytest.param(…, id=…)` to give human-readable IDs when parametrizing with complex objects:
-
-```python
-pytest.param(kind, f, id=f"{kind}:{f.parent.name}")
-```
-
----
-
-## Source Inspection Tests
-
-Some tests assert on the source code of a function using `inspect.getsource()`. Use this pattern
-when the behavior is architectural (e.g., "the scan must mount the volume args") and cannot be
-tested by calling the function:
-
-```python
-# tests/test_emit.py
-def test_the_credentialed_post_build_scan_covers_the_volumes_instead(self):
-    import inspect
-    from harnessed import launcher
-
-    src = inspect.getsource(launcher._build_stack)
-    assert "_scan_image_in_container" in src, "build no longer scans at all"
-    assert "extra_args=vol_args" in src
-```
-
-Use sparingly — prefer a behavioral test when one is practical.
-
----
-
-## Anchoring to the Repo Root
-
-Tests that need to locate catalog entries or fixture files anchor to the repo root relative to
-`__file__`, not to `os.getcwd()`:
-
-```python
-ROOT = Path(__file__).resolve().parents[1]   # repo root (tests/ → root)
-CATALOG = Path(__file__).resolve().parents[1] / "catalog" / "recipes"
-```
-
----
-
-## Optional Test Dependencies
-
-Use `pytest.importorskip` when a test depends on an optional package that may not be installed:
-
-```python
-# tests/test_catalog_json_schemas.py
-jsonschema = pytest.importorskip("jsonschema")
-from jsonschema import Draft202012Validator  # noqa: E402
-```
-
----
-
-## The Capability-Test Oracle
-
-`tests/test_recipes_integration.py` runs two layers:
-
-1. **Assembly oracle (fast, no podman):** every catalog stack resolves and assembles, and
-   `expected_capabilities(stk, recipes)` returns a non-empty set. Pin validation is exercised via
-   the `floating-recipe` fixture Dockerfile.
-
-2. **Live container check (`HARNESSED_PODMAN=1`):** `harnessed build` + `harnessed test` per
-   stack; asserts every declared capability is present in the right location in the container.
-
-Stacks in `NO_CAPABILITY_ORACLE` (CLI-only, no skill/command/mcp surface) are excluded from the
-oracle sweep and covered manually. Stacks in `NO_LIVE_CONNECT` assemble but point at placeholder
-URLs and skip the live connect test.
-
-When you add a new recipe that delivers capabilities via its Dockerfile, declare them in
-`expect:` in `recipe.yaml` so the oracle knows what to probe. Adding the stack to the catalog
-means it is covered automatically by the parametrized sweep.
-
----
-
-## Do Not Fix Color Assertion Failures by Patching Assertions
-
-If a test fails with:
-```
-assert "no such stack 'x'" in "\x1b[1;31merror:\x1b[0m no such stack \x1b[32m'x'\x1b[0m"
-```
-
-The environment is wrong — `FORCE_COLOR` was set before the module-level pop in `conftest.py`
-had a chance to run, or a new conftest was added that constructs a `Console` early. Do not strip
-ANSI in the assertion. Fix the environment setup so plain text is emitted under `CliRunner`.
+- `podman build` — no container images are built
+- `harnessed container-run` — no end-to-end launches
+- These require `HARNESSED_PODMAN=1` and a usable podman installation. The **hermetic** workflow (`test.yml`) deliberately does not set it; `live.yml` does, post-merge and nightly — so they are unexercised *per-PR*, not unexercised outright
