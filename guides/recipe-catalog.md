@@ -5,21 +5,41 @@ do, flags where two recipes solve the *same* problem (so you don't stack redunda
 tools into one profile), and suggests starting combinations. For the stack manifest schema and
 build/run lifecycle, see the [stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks).
 
-## Availability (as of 2026-07-05)
+## What ships and what is planned
 
-Not everything below is landed. Before building a stack, know what's actually buildable:
+The rule, so this list cannot rot silently: shipped means a `recipe.yaml` under
+`catalog/recipes/` on `main`; planned means it is still in `catalog/recipes.backlog/`. That
+directory listing is the authority. `harnessed list` reports stacks and instances, not recipes, so
+it cannot answer this question. First-party recipes (`default`, `mikes-universal-setup`,
+`gh-issue-tracker`) and the tracer slices used to exercise the assembly pipeline (`greet`, `ping`,
+`time`, `floating-recipe`) are out of this list's scope by design.
 
-- **On `main` (buildable today):** `agent-carnet`, `beads`, `beads-stealth`, `caveman`,
-  `codebase-memory-mcp`, `context-mode`, `floating-recipe`, `greet`, `gstack`,
-  `mikes-universal-setup`, `openbrain-example`, `ping`, `repowise`, `rtk`, `serena`, `time`.
-  `beads-stealth` is a sibling of `beads` — the same `bd` task tracker in fully invisible mode
-  (zero git footprint); `conflicts: [beads]`, so pick one.
-- **Unmerged feature branches (NOT build/capability-verified):** `agentmemory`, `gbrain`,
-  `headroom`, `hindsight`, `hyperpowers`, `solidspec`, `superpowers`, `tokensave`. "Exists in a
-  branch" ≠ "works" — treat these as in-development.
-- **Capability-confirmed live** (dogfooded in the `claude_review-harness` stack): `beads`,
-  `caveman`, `rtk`, `codebase-memory-mcp`, `mikes-universal-setup`. Caveat: `beads` needs
-  server-mode Dolt for its dependency graph (see `ROADMAP.md`).
+**Shipped** (as of 2026-09-17)
+
+- [x] **[gstack](https://github.com/garrytan/gstack)**: Garry Tan's skill suite (browser automation, design, PDF, …), installed via its upstream `./setup` · *skills recipe*
+- [x] **[serena](https://github.com/oraios/serena)**: semantic code intelligence MCP (LSP-backed retrieval/editing, 40+ languages) · *MCP recipe*
+- [x] **[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp)**: codebase knowledge graph (158 languages, C binary) · *MCP recipe*
+- [x] **[context-mode](https://github.com/mksglu/context-mode)**: context-window optimization / tool-output sandbox · *MCP + hooks recipe*
+- [x] **[tokensave](https://github.com/aovestdipaperino/tokensave)**: pre-indexed semantic code knowledge graph (80+ MCP tools, Rust) · *MCP recipe*
+- [x] **[agentmemory](https://github.com/rohitg00/agentmemory)**: persistent memory server (53 MCP tools, HTTP :3111) · *service + recipe*
+- [x] **[openwiki](https://github.com/langchain-ai/openwiki)**: agent-written repository wiki with grounded, drift-checkable Claims · *MCP + skill recipe*
+- [x] **[repowise](https://github.com/repowise-dev/repowise)**: repository analysis / retrieval · *MCP recipe*
+- [x] **[rtk](https://github.com/rtk-ai/rtk)**: Rust Token Killer, a CLI proxy compressing dev-command output · *CLI + hooks recipe*
+- [x] **[superpowers](https://github.com/obra/superpowers)**: software-development methodology skill suite (TDD, code review, subagent-driven dev) · *skills recipe*
+- [x] **[gsd-core](https://github.com/open-gsd/gsd-core)**: GSD methodology skills · *skills recipe*
+- [x] **[solidspec](https://github.com/jyjeanne/solidspec)**: multi-methodology spec-driven development CLI · *skills recipe*
+- [x] **[caveman](https://github.com/JuliusBrussee/caveman)**: concise-output / token-compression skill · *skills recipe*
+- [x] **[ccstatusline](https://www.npmjs.com/package/ccstatusline)**: status-line renderer the harness invokes for `statusLine` · *CLI recipe*
+- [x] **[pulumi](https://github.com/pulumi/pulumi)**: the Pulumi CLI plus its egress allowlist, as pure YAML · *tools + egress recipe*
+- [x] **OB1 / Open Brain**: shared persistent memory + vector search across AI tools · *service + recipe*, shipped as the `openbrain-example` template: copy it to your overlay catalog and set `OB1_URL`, since the recipe carries no upstream endpoint of its own
+
+**Planned**, still under `catalog/recipes.backlog/`; packages classified in
+[recipe-stress-test](https://github.com/drmikecrowe/harnessed/wiki/recipe-stress-test) (repos,
+install commands, data models, and architecture gaps each one surfaces):
+
+- [ ] **[headroom](https://github.com/headroomlabs-ai/headroom)**: context/tool-output compression before it reaches the LLM · *MCP recipe*
+- [ ] **[gbrain](https://github.com/garrytan/gbrain)**: knowledge brain (synthesis, graph traversal, gap analysis) · *service + recipe*
+- [ ] **[hindsight](https://hindsight.vectorize.io)**: memory/recall sidecar (multi-container Postgres stack) · *existing service*
 
 ## Code intelligence — pick one pairing, not all three
 
@@ -52,54 +72,38 @@ actual skill (`catalog/recipes/context-mode/skills/context-mode/SKILL.md`) is ex
 tracer, not a full indexing engine" — it just appends notes to a persist-mounted file to prove
 cross-launch persistence works. Zero compression mechanism. It belongs in the memory group below.
 
-## Lightweight per-project memory — compatible together
-
-| Recipe | Storage | Job |
-|---|---|---|
-| `agent-carnet` | `.carnet/` markdown, auto-expiring | Notebook — free-form notes |
-| `beads` | `.beads/` embedded Dolt graph | Task/issue tracker |
-| `context-mode` | `~/.context-mode/notes.md`, persist-mounted | Proof-of-concept persistence tracer, thinnest of the three |
-
-Different jobs, no overlap — safe to run together. `context-mode` is mostly of interest as the
-persist-spike reference implementation; `agent-carnet` is the fuller notebook for the same idea.
-
 ## Shared cross-project memory — pick one, or none
 
 | Recipe | Backend | Note |
 |---|---|---|
 | `agentmemory` | Local REST store (harnessed service) + stdio MCP shim | Simplest to stand up yourself |
-| `gbrain` | Long-lived host service, referenced by URL | Needs the `gbrain` service already deployed |
-| `hindsight` | Host docker-compose stack (AlloyDB Omni) | Heaviest; lowest roadmap priority; needs the compose stack already running |
+| `openbrain-example` | OB1 / Open Brain over Streamable HTTP, referenced by URL | A template: copy it to your overlay catalog and set `OB1_URL` |
+| `gbrain` *(planned)* | Long-lived host service, referenced by URL | Needs the `gbrain` service already deployed |
+| `hindsight` *(planned)* | Host docker-compose stack (AlloyDB Omni) | Heaviest; needs the compose stack already running |
 
-All three are "one shared brain across instances/projects" — pick the one whose backend you're
+All of these are "one shared brain across instances/projects" — pick the one whose backend you're
 actually willing to operate; don't run more than one.
 
-## Dev methodology / workflow — pick one, and check for task-tracker overlap
+Task tracking is not a recipe. The `gh-issue-tracker` recipe ships the rules and scripts for
+working a GitHub Issues backlog, and that is what this repo uses.
+
+## Dev methodology / workflow — pick one
 
 | Recipe | Delivers |
 |---|---|
-| `gstack` | Garry Tan's ~50-skill suite — browser automation, design, PDF, **and** the planning/review workflow skills (`plan-ceo-review`, `office-hours`, `qa`, `review`) referenced throughout this repo's own ROADMAP process |
-| `hyperpowers` | 22 skills / 10 commands / 5 subagents — brainstorming → planning → TDD → review → verification, with its **own** flat-markdown task tracker at `plans/active/<slug>/{plan,context,tasks}.md` (explicitly local-only, deleted on completion) |
-| `superpowers` *(see naming note below)* | 14-skill composable methodology suite (TDD, systematic debugging, brainstorming, planning, subagent-driven dev, code review, git worktrees) |
+| `gstack` | Garry Tan's ~50-skill suite — browser automation, design, PDF, **and** the planning/review workflow skills (`plan-ceo-review`, `office-hours`, `qa`, `review`) |
+| `superpowers` | 14-skill composable methodology suite (TDD, systematic debugging, brainstorming, planning, subagent-driven dev, code review, git worktrees) |
+| `gsd-core` | GSD methodology skills |
 | `solidspec` | Spec-driven CLI methodology: spec → plan → tasks → implement → ship |
 
-**`hyperpowers` ships its own task-tracking — it does not use or install `beads`.** They're two
-independent answers to "where does the agent track tasks" (flat markdown files vs. a graph DB).
-Running `hyperpowers` (or any methodology suite with its own task-doc convention) alongside
-`beads` means two uncoordinated tracking systems, not a complementary pairing — pick the
-methodology suite's own tracker, or `beads`, not both, unless you've deliberately decided the
-agent should use one for X and the other for Y.
-
-**Naming:** the recipe is now `superpowers` (lowercase, plural) on the `feat/recipe-Superpowers`
-branch — the rename off the original capitalized `Superpowers` landed there (commit
-`rename(recipe): superpower -> superpowers`), but the branch itself is still unmerged (see
-Availability above).
+Each of these has its own opinion about where the agent tracks tasks. Running two of them means two
+uncoordinated tracking conventions, not a complementary pairing. Pick one per stack.
 
 ## harnessed self-test / example stacks
 
 Not workflow tools — these exist to exercise harnessed's own composition mechanics (skill-only /
 stdio-MCP / service-sidecar / mount-widening / dual-harness patterns) and are why
-`catalog/stacks/claude_gstack_ping_time_greet` and friends exist.
+`catalog/stacks/livecheck` and friends exist.
 
 | Recipe | Proves |
 |---|---|
@@ -112,27 +116,29 @@ stdio-MCP / service-sidecar / mount-widening / dual-harness patterns) and are wh
 
 ## Suggested starting stacks
 
+Stacks are harness-free: the harness is chosen at launch (`harnessed container-run claude
+--stack dev-core`), so none of these name one.
+
 ```yaml
 # Everyday coding
-name: claude_dev-core
-harness: claude
-recipes: [context-mode, codebase-memory-mcp, serena, agent-carnet, beads, rtk]
+name: dev-core
+recipes: [default, context-mode, codebase-memory-mcp, serena, rtk]
 
-# + one methodology suite (pick one)
-name: claude_dev-methodology
-harness: claude
-recipes: [context-mode, codebase-memory-mcp, serena, agent-carnet, beads, rtk, gstack]
-# — or (once merged to main) swap `gstack` for the planned `hyperpowers` / `superpowers` /
-#   `solidspec`; drop `beads` if the methodology suite you pick ships its own task tracker.
+# + one methodology suite (pick one of gstack, superpowers, gsd-core, solidspec)
+name: dev-methodology
+recipes: [default, context-mode, codebase-memory-mcp, serena, rtk, superpowers]
 
 # Heavier compression focus
-name: claude_dev-compressed
-harness: claude
-recipes: [context-mode, codebase-memory-mcp, serena, caveman, rtk]
+name: dev-compressed
+recipes: [default, context-mode, codebase-memory-mcp, serena, caveman, rtk]
 ```
+
+Something you only want some of the time, like `pulumi` for deployment work, does not belong in
+any of these. Add it for one launch with `--recipe pulumi` instead; see
+[getting started](https://github.com/drmikecrowe/harnessed/wiki/getting-started).
 
 ## See also
 
 - [Stacks guide](https://github.com/drmikecrowe/harnessed/wiki/stacks) — the `stack.yaml` schema and build/run lifecycle.
 - [Recipe-authoring guide](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring) — author a new recipe.
-- [`docs/ROADMAP.md`](https://github.com/drmikecrowe/harnessed/wiki/ROADMAP) — current build status of individual recipes/branches.
+- [ROADMAP.md](https://github.com/drmikecrowe/harnessed/blob/main/ROADMAP.md) — where the product is going, at the epic level.

@@ -8,9 +8,12 @@ pinned commit and no pointer-bump PR. Refresh it with `git -C docs pull`.
 
 ## Start here
 
+- **[Getting started](https://github.com/drmikecrowe/harnessed/wiki/getting-started)** — install,
+  run the baseline in host mode, add a recipe for one session, save a stack, then add the container
+  boundary. Read this first if you want to use harnessed.
 - **[ARCHITECTURE](https://github.com/drmikecrowe/harnessed/blob/main/ARCHITECTURE.md)** — repo layout,
   the agent/recipe/service/stack/catalog vocabulary, the host-native build/launch model, and the
-  capability-test oracle. Read this first.
+  capability-test oracle. Read this first if you want to change harnessed.
 - **[CONTRIBUTING](https://github.com/drmikecrowe/harnessed/blob/main/CONTRIBUTING.md)** — dev setup and
   how to add a recipe / agent / service / stack.
 - **[AGENTS.md](https://github.com/drmikecrowe/harnessed/blob/main/AGENTS.md)** — operational notes for
@@ -20,6 +23,10 @@ pinned commit and no pointer-bump PR. Refresh it with `git -C docs pull`.
 
 ## Guides (how-to)
 
+- [Getting started](https://github.com/drmikecrowe/harnessed/wiki/getting-started)
+- [Build and images](https://github.com/drmikecrowe/harnessed/wiki/build-and-images)
+- [Supply chain and security](https://github.com/drmikecrowe/harnessed/wiki/supply-chain)
+- [Alternatives](https://github.com/drmikecrowe/harnessed/wiki/alternatives)
 - [Recipe authoring](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring)
 - [Service authoring](https://github.com/drmikecrowe/harnessed/wiki/service-authoring)
 - [Stacks](https://github.com/drmikecrowe/harnessed/wiki/stacks)

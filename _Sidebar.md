@@ -1,12 +1,17 @@
 **[Home](Home)**
 
 **Start Here**
+- [Getting started](https://github.com/drmikecrowe/harnessed/wiki/getting-started)
 - [Architecture](https://github.com/drmikecrowe/harnessed/blob/main/ARCHITECTURE.md)
 - [Contributing](https://github.com/drmikecrowe/harnessed/blob/main/CONTRIBUTING.md)
 - [Agents.md](https://github.com/drmikecrowe/harnessed/blob/main/AGENTS.md)
 - [Design rationale](https://github.com/drmikecrowe/harnessed/wiki/harnessed-design)
 
 **Guides**
+- [Getting started](https://github.com/drmikecrowe/harnessed/wiki/getting-started)
+- [Build and images](https://github.com/drmikecrowe/harnessed/wiki/build-and-images)
+- [Supply chain and security](https://github.com/drmikecrowe/harnessed/wiki/supply-chain)
+- [Alternatives](https://github.com/drmikecrowe/harnessed/wiki/alternatives)
 - [Recipe authoring](https://github.com/drmikecrowe/harnessed/wiki/recipe-authoring)
 - [Service authoring](https://github.com/drmikecrowe/harnessed/wiki/service-authoring)
 - [Stacks](https://github.com/drmikecrowe/harnessed/wiki/stacks)
