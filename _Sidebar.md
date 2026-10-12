@@ -25,6 +25,7 @@
 - [Container filesystem](https://github.com/drmikecrowe/harnessed/wiki/container-filesystem)
 - [Git hooks](https://github.com/drmikecrowe/harnessed/wiki/git-hooks)
 - [Troubleshooting](https://github.com/drmikecrowe/harnessed/wiki/troubleshooting)
+- [Editors (ACP)](https://github.com/drmikecrowe/harnessed/wiki/acp-editors)
 - [Pin management (harnessed update)](https://github.com/drmikecrowe/harnessed/wiki/harnessed-update)
 
 **Codebase Map**
