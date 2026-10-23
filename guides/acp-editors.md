@@ -1,7 +1,7 @@
 # Using harnessed from an editor (ACP)
 
 > [!NOTE]
-> ACP support is in progress under [#528](https://github.com/drmikecrowe/harnessed/issues/528). This page describes what works today and is updated as each part lands. Host mode works in Zed and Atlas. Container mode from an editor is not ready yet.
+> ACP support is in progress under [#528](https://github.com/drmikecrowe/harnessed/issues/528). This page describes what works today and is updated as each part lands. Host mode works in Zed and Atlas. Container mode works in Zed.
 
 An editor that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) can run a harnessed stack as its coding agent. You get the stack's skills, rules, MCP servers, and settings inside the editor's agent panel, with the same isolated config dir that `host-run` uses. Nothing is installed into the editor's own config beyond one entry that names a command.
 
@@ -15,7 +15,7 @@ ACP is newline-delimited JSON-RPC over stdio. The editor starts the agent as a c
 
 - `<harness>` is `claude` or `omp`. These are the two harnesses with an ACP mode. omp has one built in. claude runs through the `claude-agent-acp` adapter.
 - `<stack>` is any stack you have built.
-- `<backend>` is `host` or `container`. Use `host` from an editor today (see the next section).
+- `<backend>` is `host` or `container` (see the next section).
 
 One launcher serves every project you open. The editor names the project folder when it starts a session (the `cwd` of ACP's `session/new`), and harnessed runs that session in that folder. You do not need one editor entry per project.
 
@@ -24,11 +24,11 @@ One launcher serves every project you open. The editor names the project folder 
 | | `host` | `container` |
 | --- | --- | --- |
 | Where the agent runs | On your machine, in the project folder | In a podman pod |
-| Project folder | Taken from each session, so one entry works everywhere | Taken from the folder the launcher starts in, which for an editor is the editor's own folder |
+| Project folder | Taken from each session, so one entry works everywhere | Taken from each session's `session/new` cwd, so one entry works everywhere |
 | Egress firewall | Not enforced. The agent can reach anything your machine can | Enforced |
-| Ready for editors | Yes | Not yet ([#566](https://github.com/drmikecrowe/harnessed/issues/566)) |
+| Ready for editors | Yes | Yes |
 
-Host mode isolates configuration, not the filesystem, exactly like `host-run`. The agent works in your real project with your real credentials. If you need the container boundary, keep using `container-run` in a terminal until #566 lands.
+Host mode isolates configuration, not the filesystem, exactly like `host-run`. The agent works in your real project with your real credentials. If you need the container boundary, use a `-container` launcher.
 
 ## Before you start
 
@@ -80,6 +80,27 @@ Add an entry under `agent_servers` in `~/.config/zed/settings.json`. The key is 
 
 Open the agent panel, start a new thread, and pick the entry. To see the protocol traffic and the agent's stderr, run `dev: open acp logs` from the command palette.
 
+For container mode, use a `-container` launcher, `~/.local/bin/harnessed-acp-<harness>-<stack>-container`. Leave `args` empty: do not put a project path there. One entry serves every project you open, and each project gets its own agent. For example, `harnessed-acp-claude-default-container` runs claude on the `default` stack, and `harnessed-acp-omp-zai-acp-container` runs omp on the `zai-acp` stack:
+
+```json
+{
+  "agent_servers": {
+    "harnessed claude (default, container)": {
+      "type": "custom",
+      "command": "/home/you/.local/bin/harnessed-acp-claude-default-container",
+      "args": [],
+      "env": {}
+    },
+    "harnessed omp (zai-acp, container)": {
+      "type": "custom",
+      "command": "/home/you/.local/bin/harnessed-acp-omp-zai-acp-container",
+      "args": [],
+      "env": {}
+    }
+  }
+}
+```
+
 ## Atlas
 
 Atlas has no settings screen for custom agents. Add the entry to its installed-agents file by hand:
@@ -116,6 +137,8 @@ Any editor or client that lets you set a custom agent command works the same way
 2. The editor sends `session/new` with a project folder. The first session in a folder runs that project's setup there: the stack's services, the project tool environment, and each recipe's setup and init scripts. This is the same per-project setup that `host-run` does.
 3. The agent runs in that folder with the stack's config dir. Later sessions in the same folder skip the setup.
 
+In container mode, the first session in a project also waits for that project's pod to start. harnessed answers `initialize` at once, but the editor's `session/new` request gets its reply only after the agent in the pod is up. If the pod starts slowly, the editor's time limit for `session/new` can run out before the agent is ready. Later sessions in the same project use the same agent.
+
 Recipe init scripts can write files into the project, as they do under `host-run`.
 
 If the stack declares [secrets](https://github.com/drmikecrowe/harnessed/wiki/secrets), harnessed resolves them when the agent starts. If they cannot be resolved, the agent still starts without them, and the error appears in the editor's agent log. Check that log first when a tool that needs a key fails.
@@ -124,11 +147,12 @@ If the stack declares [secrets](https://github.com/drmikecrowe/harnessed/wiki/se
 
 - **"Failed to launch" or the agent exits at once.** Run the `initialize` check from [Before you start](#before-you-start) in a terminal. The error it prints on stderr is the one the editor hides. The usual causes are an unbuilt stack and a missing claude adapter.
 - **"No such command 'host-acp'".** The launcher predates the fix that made launchers call harnessed by absolute path ([#574](https://github.com/drmikecrowe/harnessed/issues/574)), and found an older harnessed on `PATH`. Run `harnessed install <stack> <harness>` to rewrite it.
-- **The session runs in the wrong folder.** Check that you used a `-host` launcher. A `-container` launcher runs in the folder the editor started it from.
+- **The session runs in the wrong folder.** Check that the editor entry has empty `args`. A `-container` launcher takes the folder from the editor's `session/new`, unless a path in `args` names the project instead.
 - **omp hangs on the first prompt.** omp's model provider must be reachable and signed in for that stack. Test it with `harnessed host-run omp --stack <stack>` in a terminal first.
 
 ## Known limits
 
-- **Container mode from an editor** needs the session's folder to pick the project, and a reply to `initialize` before the pod starts. Tracked in [#566](https://github.com/drmikecrowe/harnessed/issues/566).
+- **A version change makes the profile stale.** The build stamp includes the harnessed version. When the harnessed that launches the agent differs from the one that built the profile, for example a release install and a source checkout, the profile counts as stale. Run `harnessed build <stack> <harness>` with the harnessed that launches it.
+- **omp needs egress to its model's API.** In container mode the egress firewall applies, so omp needs a stack that allows its model provider. For example, omp's zai model needs `api.z.ai`, which the `zai-acp` stack allows and `default` does not.
 - **Host mode has no network boundary.** A stack's egress allowlist is not enforced, and harnessed prints a notice saying so at launch.
 - **Editor setup is manual.** Integrations that write the editor entries for you are tracked in [#569](https://github.com/drmikecrowe/harnessed/issues/569).
