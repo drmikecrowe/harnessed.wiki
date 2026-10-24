@@ -1,7 +1,7 @@
 # Using harnessed from an editor (ACP)
 
 > [!NOTE]
-> ACP support is in progress under [#528](https://github.com/drmikecrowe/harnessed/issues/528). This page describes what works today and is updated as each part lands. Host mode works in Zed and Atlas. Container mode works in Zed.
+> ACP support for claude and omp is complete in host mode and container mode ([#528](https://github.com/drmikecrowe/harnessed/issues/528)). Host mode is verified in Zed and Atlas. Container mode is verified in Zed; it has not been tested in Atlas.
 
 An editor that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) can run a harnessed stack as its coding agent. You get the stack's skills, rules, MCP servers, and settings inside the editor's agent panel, with the same isolated config dir that `host-run` uses. Nothing is installed into the editor's own config beyond one entry that names a command.
 
